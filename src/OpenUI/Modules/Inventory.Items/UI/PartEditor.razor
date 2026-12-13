@@ -89,8 +89,12 @@ else
                 }
                 @if (draft.Issue is { } issue)
                 {
-                    <div class="alert" role="alert">
-                        @if (issue.Field is { Length: > 0 }) { <a href="@(Navigation.Uri.Split('#')[0] + "#" + Uri.EscapeDataString(System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(issue.Field)))" data-enhance-nav="false">@issue.Field</a> }
+                    var target = issue.FocusTarget(f);
+                    <div id="saveIssue" tabindex="-1" class="alert" role="alert">
+                        @if (issue.Field is { Length: > 0 })
+                        {
+                            <a href="@(Navigation.Uri.Split('#')[0] + "#" + target)" data-enhance-nav="false">@(target == "saveIssue" ? "Save error" : target)</a>
+                        }
                         @(issue.Detail ?? "Check your entries and try again.")
                     </div>
                 }

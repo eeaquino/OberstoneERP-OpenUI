@@ -43,7 +43,28 @@ public sealed record Part : PartFields
 public record Reference(Guid Id, string Kind, string Code, string Name);
 public record Readiness(bool IsReady, Reason[] Issues);
 public record Reason(string Field, string Message);
-public record Problem(string? Field, string? Detail);
+public record Problem(string? Field, string? Detail, string? Code = null)
+{
+    public string FocusTarget(PartFields fields)
+    {
+        var id = System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(Field ?? "");
+        if (id == "productType" && Code == "IncompatibleTracking" && fields.ProductType != "Stock")
+        {
+            if (fields.SerialTracking != "None") return "serialTracking";
+            if (fields.LotTracking != "None") return "lotTracking";
+        }
+        return id switch
+        {
+            "productType" when fields.ItemType == "Service" => "saveIssue",
+            "isShelfLifeControlled" when fields.ProductType != "Stock" && !fields.IsShelfLifeControlled => "saveIssue",
+            "shelfLifeDays" when !fields.IsShelfLifeControlled && fields.ShelfLifeDays == null => "saveIssue",
+            _ => Controls.Contains(id) ? id : "saveIssue"
+        };
+    }
+
+    private static readonly HashSet<string> Controls = typeof(PartFields).GetProperties()
+        .Select(p => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(p.Name)).ToHashSet();
+}
 public record Results<T>(T[] Items, int Page, int PageSize, bool HasMore);
 public record Metadata(string[] ItemTypes, string[] ProductTypes, string[] SerialTracking, string[] LotTracking, string[] RevisionControl);
 public record Choice(Guid Id, string Code, string Name, bool IsSelectable, bool IsEligible, bool IsActive)
@@ -62,11 +83,12 @@ public sealed class PartDraft(Part? original = null)
     public bool Dirty => !Comparable(Fields).Equals(baseline);
 
     // HTML controls return empty strings for cleared optional values. Compare without changing the payload.
-    private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static PartFields Comparable(PartFields fields) => fields with
     {
+        Name = fields.Name.Trim(),
         Description = Optional(fields.Description), SearchKeywords = Optional(fields.SearchKeywords),
-        CommodityCode = Optional(fields.CommodityCode), CountryOfOrigin = Optional(fields.CountryOfOrigin),
+        CommodityCode = Optional(fields.CommodityCode), CountryOfOrigin = Optional(fields.CountryOfOrigin)?.ToUpperInvariant(),
         DangerousGoodsCode = Optional(fields.DangerousGoodsCode)
     };
     public Problem? Issue { get; internal set; }

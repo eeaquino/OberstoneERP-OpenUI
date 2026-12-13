@@ -50,6 +50,30 @@ foreach (var count in new[] { 101, 0 })
     Check(fixture.Hydrations == 2, "Invalid hydration reached HTTP");
 }
 Console.WriteLine("PASS: hydration accepts 1 and 100 IDs, rejects 0 and 101 before HTTP");
+foreach (var key in new[] { "Name", "Description", "SearchKeywords", "CommodityCode", "CountryOfOrigin", "DangerousGoodsCode" })
+{
+    var field = typeof(PartFields).GetProperty(key)!;
+    var unchanged = new PartDraft(part);
+    var padded = $" {field.GetValue(part)} ";
+    field.SetValue(unchanged.Fields, padded);
+    await commands.SaveAsync(unchanged);
+    Check(!unchanged.Dirty && fixture.Keys.Count == 0 && Equals(field.GetValue(unchanged.Fields), padded), $"Padding {key} must not send PUT or mutate draft");
+}
+var country = new PartDraft(part);
+country.Fields.CountryOfOrigin = "us";
+await commands.SaveAsync(country);
+Check(!country.Dirty && fixture.Keys.Count == 0 && country.Fields.CountryOfOrigin == "us", "Country case must not send PUT or mutate draft");
+country.Fields.CountryOfOrigin = "ca";
+Check(country.Dirty, "Different country remains dirty");
+Console.WriteLine("PASS: trimmed name and optional texts, invariant country comparison, unmodified draft");
+var service = part with { ItemType = "Service", ProductType = "Service" };
+var tracking = JsonSerializer.Deserialize<Problem>("""{"field":"productType","code":"IncompatibleTracking"}""", JsonSerializerOptions.Web)!;
+Check(tracking.FocusTarget(service) == "serialTracking", "Focus incompatible serial first");
+service.SerialTracking = "None";
+Check(tracking.FocusTarget(service) == "lotTracking", "Focus incompatible lot next");
+service.LotTracking = "None";
+Check(tracking.FocusTarget(service) == "saveIssue" && new Problem("unknown", null).FocusTarget(service) == "saveIssue", "Fallback for disabled or unavailable inputs");
+Console.WriteLine("PASS: Service tracking field targets and summary fallback");
 var clean = new PartDraft(part);
 fixture.Status = 422;
 await commands.SaveAsync(clean);
@@ -214,6 +238,10 @@ sealed class Fixture : HttpMessageHandler
             const string fields = "partNumber name itemGroupId baseUomId productFamilyId description searchKeywords itemType productType purchaseUomId salesUomId productionUomId serialTracking lotTracking revisionControl isShelfLifeControlled shelfLifeDays minimumOrderQuantity orderMultipleQuantity procurementLeadTimeDays netWeight grossWeight volume commodityCode countryOfOrigin dangerousGoodsCode";
             if (!fields.Split(' ').ToHashSet().SetEquals(body.EnumerateObject().Select(p => p.Name))) throw new Exception("Unexpected payload: " + body);
             Keys.Add(request.Headers.GetValues("Idempotency-Key").Single());
+            if (BrowserMode && body.GetProperty("name").GetString() == "Unavailable")
+                return Json(new { field = "externalReference", detail = "Review references" }, 422);
+            if (BrowserMode && body.GetProperty("itemType").GetString() == "Service")
+                return Json(new { code = "IncompatibleTracking", field = "productType", detail = "Review tracking" }, 422);
             var status = BrowserMode ? body.GetProperty("name").GetString() switch { "Invalid" => 422, "Conflict" => 412, _ => 200 } : Status;
             if (status == 412) { Version++; item["version"] = Version; FailReload = BrowserMode; }
             if (status >= 400) return Json(new { field = "name", detail = "Check name" }, status);
