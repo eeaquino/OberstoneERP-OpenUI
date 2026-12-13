@@ -1,0 +1,56 @@
+@page "/"
+@page "/parts"
+@namespace OpenUI.Inventory
+@inject PartQueries Queries
+@inject ApiSession Session
+
+<div class="bar">
+    <div><small>Part master</small><h1>Parts</h1></div>
+    @if (create) { <a class="button" href="/parts/new">＋ New part</a> }
+</div>
+<form class="filters" method="get" action="/parts">
+    <label>Search parts<input type="search" name="search" value="@Search" placeholder="Part number, name or keyword" /></label>
+    <label class="check"><input type="checkbox" name="includeInactive" value="true" checked="@Archived" /> Include archived</label>
+    <button>Search</button><a href="/parts">Reset</a>
+</form>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Link(Page)">Retry</a></p> }
+else if (rows == null) { <p role="status">Loading parts…</p> }
+else
+{
+    @if (rows.Items.Length == 0) { <section><h2>No parts found</h2><a href="/parts">Clear filters</a></section> }
+    else
+    {
+        <ul class="records">
+            @foreach (var p in rows.Items)
+            {
+                <li><a href="/parts/@p.Id"><b>@p.PartNumber</b> @p.Name</a>
+                    <span>@p.ItemType · @p.ProductType</span><span>@p.SetupStatus</span>
+                    <span class="@(p.Validation.IsReady ? "ready" : "review")">@(p.Validation.IsReady ? "Ready" : "Needs review")</span>
+                </li>
+            }
+        </ul>
+    }
+    <nav aria-label="Pagination">
+        @if (rows.Page > 1) { <a href="@Link(rows.Page - 1)">← Previous</a> }
+        <span>Page @rows.Page</span>
+        @if (rows.HasMore) { <a href="@Link(rows.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; } = 1;
+    [SupplyParameterFromQuery(Name = "includeInactive")] public bool Archived { get; set; }
+    Results<Part>? rows;
+    bool create;
+    string? error;
+    string Link(int page) => PartQueries.SearchUrl("/parts", Search, page, Archived);
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            create = await Session.AllowsAsync("Inventory.Items.Create");
+            rows = await Queries.SearchAsync(Search, Page, Archived);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

@@ -1,0 +1,46 @@
+@page "/parts/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject PartQueries Queries
+
+
+<a href="/parts">← Parts</a>
+@if (error != null) { <p class="alert" role="alert">@error <a href="/parts/@Id">Retry</a></p> }
+else if (part == null) { <p role="status">Loading record…</p> }
+else
+{
+    <div class="bar">
+        <div><small>@part.PartNumber · Version @part.Version</small><h1>@part.Name</h1></div>
+        @if (edit && part.SetupStatus != "Archived") { <a class="button" href="/parts/@Id/edit">Edit part</a> }
+    </div>
+    <div class="split">
+        <section><h2>Part overview</h2><p>@part.Description</p>
+            <dl>
+                <dt>Setup / lifecycle</dt><dd>@part.SetupStatus · @part.LifecycleStatus</dd>
+                <dt>Classification</dt><dd>@part.ItemType · @part.ProductType</dd>
+                <dt>Base unit</dt><dd>@Unit(part.BaseUomId)</dd>
+                <dt>Tracking</dt><dd>Serial: @part.SerialTracking · Lot: @part.LotTracking</dd>
+                <dt>Revision control</dt><dd>@part.RevisionControl</dd>
+                <dt>Lead time (days)</dt><dd>@(part.ProcurementLeadTimeDays?.ToString() ?? "—")</dd>
+                <dt>Minimum / multiple</dt><dd>@(part.MinimumOrderQuantity?.ToString() ?? "—") / @(part.OrderMultipleQuantity?.ToString() ?? "—")</dd>
+            </dl>
+        </section>
+        <StatusPanel Value="part.Validation" />
+    </div>
+}
+@code {
+    [Parameter] public Guid Id { get; set; }
+    Part? part;
+    bool edit;
+    string? error;
+    string Unit(Guid id) => part!.Evidence.FirstOrDefault(x => x.Kind == "Uom" && x.Id == id) is { } u ? $"{u.Code} {u.Name}" : "Unresolved";
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            edit = await Session.AllowsAsync("Inventory.Items.Edit");
+            part = await Queries.DetailAsync(Id);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

@@ -1,0 +1,34 @@
+# OpenUI · Part master
+
+Standalone .NET 11 Blazor client. Open `/parts` to search or `/parts/{id}` to review a saved record without JavaScript. `/parts/new` and `/parts/{id}/edit` need a live Interactive Server connection. No custom host API routes, database, private packages or sibling checkouts are required.
+
+## Local development (PowerShell)
+
+Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
+
+```powershell
+dotnet restore tests/Verification --source https://api.nuget.org/v3/index.json
+$env:ASPNETCORE_ENVIRONMENT='Development'
+$env:Api__Origin='https://localhost:7040' # replace with the actual API origin
+$env:Api__Permissions__0='Inventory.Items.Read'
+$env:Api__Permissions__1='Inventory.Items.Create'
+$env:Api__Permissions__2='Inventory.Items.Edit'
+dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
+```
+
+Browse to https://localhost:7240/parts. Unit options also require `inventory.uoms.read` at the API. Without create/edit grants those actions are hidden. Local mode uses one identity for this workstation only; do not proxy, tunnel or share it. The development key requires a loopback origin and loopback client and is ignored outside Development.
+
+## Hosted authentication
+
+Set `Api__Origin` to a trusted HTTPS origin (no path or credentials), `Authentication__Authority` to the HTTPS issuer and `Authentication__Audience` to the API audience. Deploy behind an authenticated same-origin gateway that handles sign-in, strips incoming authorization headers and injects a short-lived **per-user** bearer token server-side on every upstream request, including SignalR negotiation, WebSocket upgrades and reconnects. Preserve the public Host and use HTTPS to the app. Restrict direct access to the host. This app does not issue tokens or provide a login page. No bearer is placed in the page, browser storage or URL. Configure log redaction at the gateway. The issuer must supply GUID `tenant_id`, `company_id`, `user_id` and individual `permission` claims. The API receives the original validated bearer, not scope headers. The API client rejects off-origin requests before adding credentials and disables redirects and cookies.
+
+Hosted editors require WebSockets. Each socket owns a fresh circuit: reconnect and resume are rejected before Blazor can transfer the previous editor, even for the same user. A disconnect or token expiry can therefore lose unsaved edits. Sign in again if necessary and reload. Ordinary API save errors do not disconnect the editor. The gateway must close existing sockets on sign-out or account changes and prevent shared caching; a token on an open socket cannot reflect a change made elsewhere. Keep issuer and server clocks synchronized (no expiry grace period).
+
+## Verification
+
+```powershell
+dotnet build src/OpenUI -c Release
+dotnet run --project tests/Verification -c Release
+```
+
+The executable runs disposable in-memory API fixtures and loopback HTTPS page checks using a localhost development certificate. It does not call a real API. Add `-- --serve` to keep the fixture running, open the printed port on localhost and edit the sample bearing. Set Name to `Invalid` for a validation error or `Conflict` for a version conflict. The first conflict reload simulates a temporary service outage; retry to load the new version. Other names exercise successful saving. Copy unsaved work before explicitly discarding and reloading; local drafts and retry keys last only for the editor circuit. The API owns validation, activation readiness and concurrency. A save may succeed with unresolved external references.

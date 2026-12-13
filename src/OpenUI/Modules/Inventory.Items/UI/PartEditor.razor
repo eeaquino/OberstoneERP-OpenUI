@@ -1,0 +1,191 @@
+@page "/parts/new"
+@page "/parts/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject PartQueries Queries
+@inject PartCommands Commands
+@inject ApiSession Session
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to edit parts. Search and detail remain available without it.</noscript>
+<a href="@Back">← Cancel</a>
+<div class="bar"><div><small>Part master</small><h1>@Title</h1></div>
+    @if (draft?.Dirty == true) { <span class="review">Unsaved changes</span> }
+</div>
+@if (error != null) { <p role="alert" class="alert">@error <button @onclick="LoadAsync">Retry</button></p> }
+else if (draft == null || options == null) { <p role="status">Loading part and catalogs…</p> }
+else
+{
+    var f = draft.Fields;
+    <EditForm Model="f" OnValidSubmit="SaveAsync" @key="draft" FormName="part">
+        <fieldset disabled="@(draft.Saving || busy)">
+            @if (draft.Original?.SetupStatus == "Active")
+            {
+                <p class="alert">Saving changes returns this active part to draft. It will need activation again.</p>
+            }
+            <section>
+                <h2>Identity</h2>
+                @Filter(Catalog.Groups, "groups", options.Groups)
+                @Filter(Catalog.Families, "families", options.Families)
+                <div class="grid">
+                    <label>Part number<InputText id="partNumber" @bind-Value="f.PartNumber" readonly="@Id.HasValue" /></label>
+                    <label>Name<InputText id="name" @bind-Value="f.Name" /></label>
+                    <label>Item group<InputSelect id="itemGroupId" @bind-Value="f.ItemGroupId">
+                        <option value="@Guid.Empty">Choose group</option>@Choices(options.Groups, f.ItemGroupId)
+                    </InputSelect></label>
+                    <label>Product family<InputSelect id="productFamilyId" @bind-Value="f.ProductFamilyId">
+                        <option value="">No family</option>@Choices(options.Families, f.ProductFamilyId)
+                    </InputSelect></label>
+                    <label>Item type<InputSelect id="itemType" @bind-Value="f.ItemType" @bind-Value:after="Classify">@Names(options.Types.ItemTypes)</InputSelect></label>
+                    <label>Product type<InputSelect id="productType" @bind-Value="f.ProductType" disabled="@(f.ItemType == "Service")">@Names(options.Types.ProductTypes)</InputSelect></label>
+                    <label class="full">Description<InputTextArea id="description" @bind-Value="f.Description" /></label>
+                    <label class="full">Search keywords<InputText id="searchKeywords" @bind-Value="f.SearchKeywords" /></label>
+                </div>
+            </section>
+            <section>
+                <h2>Units &amp; ordering</h2>
+                @Filter(Catalog.Units, "units", options.Units)
+                <div class="grid">
+                    <label>Base unit<InputSelect id="baseUomId" @bind-Value="f.BaseUomId"><option value="@Guid.Empty">Choose unit</option>@Choices(options.Units, f.BaseUomId)</InputSelect></label>
+                    <label>Purchase unit<InputSelect id="purchaseUomId" @bind-Value="f.PurchaseUomId">@Units(f.PurchaseUomId)</InputSelect></label>
+                    <label>Sales unit<InputSelect id="salesUomId" @bind-Value="f.SalesUomId">@Units(f.SalesUomId)</InputSelect></label>
+                    <label>Production unit<InputSelect id="productionUomId" @bind-Value="f.ProductionUomId">@Units(f.ProductionUomId)</InputSelect></label>
+                    <label>Minimum order quantity<InputNumber id="minimumOrderQuantity" @bind-Value="f.MinimumOrderQuantity" /></label>
+                    <label>Order multiple<InputNumber id="orderMultipleQuantity" @bind-Value="f.OrderMultipleQuantity" /></label>
+                    <label>Procurement lead time (days)<InputNumber id="procurementLeadTimeDays" @bind-Value="f.ProcurementLeadTimeDays" /></label>
+                </div>
+            </section>
+            <section>
+                <h2>Traceability</h2>
+                @if (f.ProductType != "Stock") { <p>Non-stock and service parts do not support serial, lot or shelf-life tracking. Clear these settings before saving.</p> }
+                <div class="grid">
+                    <label>Serial tracking<InputSelect id="serialTracking" @bind-Value="f.SerialTracking">@Names(options.Types.SerialTracking, f.ProductType != "Stock")</InputSelect></label>
+                    <label>Lot tracking<InputSelect id="lotTracking" @bind-Value="f.LotTracking">@Names(options.Types.LotTracking, f.ProductType != "Stock")</InputSelect></label>
+                    <label>Revision control<InputSelect id="revisionControl" @bind-Value="f.RevisionControl">@Names(options.Types.RevisionControl)</InputSelect></label>
+                    <label class="check"><InputCheckbox id="isShelfLifeControlled" @bind-Value="f.IsShelfLifeControlled" disabled="@(f.ProductType != "Stock" && !f.IsShelfLifeControlled)" /> Control shelf life</label>
+                    <label>Shelf life (days)<InputNumber id="shelfLifeDays" @bind-Value="f.ShelfLifeDays" disabled="@(!f.IsShelfLifeControlled && f.ShelfLifeDays == null)" /></label>
+                </div>
+            </section>
+            <section>
+                <h2>Shipping &amp; trade</h2>
+                <div class="grid">
+                    <label>Net weight (kg)<InputNumber id="netWeight" @bind-Value="f.NetWeight" /></label>
+                    <label>Gross weight (kg)<InputNumber id="grossWeight" @bind-Value="f.GrossWeight" /></label>
+                    <label>Volume (m³)<InputNumber id="volume" @bind-Value="f.Volume" /></label>
+                    <label>Commodity code<InputText id="commodityCode" @bind-Value="f.CommodityCode" /></label>
+                    <label>Country of origin<InputText id="countryOfOrigin" @bind-Value="f.CountryOfOrigin" /></label>
+                    <label>Dangerous goods code<InputText id="dangerousGoodsCode" @bind-Value="f.DangerousGoodsCode" /></label>
+                </div>
+            </section>
+            @if (draft.Original != null) { <StatusPanel Value="draft.Original.Validation" /> }
+            else { <p>Save a draft to check readiness. Unresolved external references can be reviewed afterward.</p> }
+            <ValidationSummary />
+            <div class="actions">
+                @if (draft.Conflict)
+                {
+                    <div class="alert" role="alert">Another user changed this part. Your changes are still here.
+                        <button type="button" @onclick="LoadAsync">Discard changes and reload</button>
+                    </div>
+                }
+                @if (draft.Issue is { } issue)
+                {
+                    <div class="alert" role="alert">
+                        @if (issue.Field is { Length: > 0 }) { <a href="@(Navigation.Uri.Split('#')[0] + "#" + Uri.EscapeDataString(System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(issue.Field)))" data-enhance-nav="false">@issue.Field</a> }
+                        @(issue.Detail ?? "Check your entries and try again.")
+                    </div>
+                }
+                <div class="bar"><span>@(Id.HasValue ? $"Editing version {draft.Original?.Version} · Saves as draft" : "New draft")</span>
+                    <button type="submit" disabled="@(draft.Conflict || Id.HasValue && !draft.Dirty)">@(draft.Saving ? "Saving…" : "Save draft")</button>
+                </div>
+            </div>
+        </fieldset>
+    </EditForm>
+}
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    string Title => Id.HasValue ? "Edit part" : "New part";
+    string Back => Id.HasValue ? $"/parts/{Id}" : "/parts";
+    PartDraft? draft;
+    Options? options;
+    string? error;
+    bool busy;
+    readonly Dictionary<Catalog, string> searches = new();
+    readonly Dictionary<Catalog, string> applied = new();
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (!await Session.AllowsAsync(Id.HasValue ? "Inventory.Items.Edit" : "Inventory.Items.Create"))
+            {
+                LoadError("You don’t have permission to save this part.");
+                return;
+            }
+            var saved = Id is Guid id ? await Queries.DetailAsync(id) : null;
+            if (saved?.SetupStatus == "Archived") { LoadError("Archived parts are read-only."); return; }
+            options = await Queries.OptionsAsync(saved);
+            draft = new(saved);
+            searches.Clear();
+            applied.Clear();
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { LoadError(ApiSession.Error(e)!); }
+        finally { busy = false; }
+    }
+    void LoadError(string message)
+    {
+        if (draft != null) draft.Issue = new(null, message);
+        else error = message;
+    }
+    RenderFragment Filter(Catalog kind, string label, Results<Choice> rows) => @<div class="catalog">
+        <label>Filter @label<input type="search" value="@searches.GetValueOrDefault(kind)"
+            @oninput="e => searches[kind] = e.Value?.ToString() ?? string.Empty" /></label>
+        <button type="button" @onclick="() => LookupAsync(kind, 1, true)">Find @label</button>
+        @if (rows.Page > 1) { <button type="button" @onclick="() => LookupAsync(kind, rows.Page - 1)">Previous @label</button> }
+        <span role="status">Page @rows.Page · @applied.GetValueOrDefault(kind)</span>
+        @if (rows.HasMore) { <button type="button" @onclick="() => LookupAsync(kind, rows.Page + 1)">Next @label</button> }
+    </div>;
+    async Task LookupAsync(Catalog kind, int page, bool reset = false)
+    {
+        if (busy || draft == null || draft.Saving || options == null) return;
+        busy = true;
+        var term = (reset ? searches : applied).GetValueOrDefault(kind, "");
+        try
+        {
+            var result = await Queries.LookupAsync(kind, draft.Fields, term, page);
+            applied[kind] = term;
+            options = kind switch
+            {
+                Catalog.Groups => options with { Groups = result },
+                Catalog.Families => options with { Families = result },
+                _ => options with { Units = result }
+            };
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { LoadError(ApiSession.Error(e)!); }
+        finally { busy = false; }
+    }
+    async Task SaveAsync()
+    {
+        if (busy) return;
+        if (await Commands.SaveAsync(draft!) is Guid id) Navigation.NavigateTo($"/parts/{id}", forceLoad: true);
+    }
+    void Classify()
+    {
+        if (draft!.Fields.ItemType == "Service") draft.Fields.ProductType = "Service";
+    }
+    RenderFragment Choices(Results<Choice> choices, Guid? selected) => @<text>
+        @foreach (var c in choices.Items.Where(x => x.Enabled || x.Id == selected))
+        {
+            <option disabled="@(!c.Enabled)" value="@c.Id">@c.Label</option>
+        }
+    </text>;
+    RenderFragment Units(Guid? selected) => @<text>
+        <option value="">Not specified</option>@Choices(options!.Units, selected)
+    </text>;
+    RenderFragment Names(string[] names, bool noneOnly = false) => @<text>
+        @foreach (var name in names) { <option value="@name" disabled="@(noneOnly && name != "None")">@name</option> }
+    </text>;
+}

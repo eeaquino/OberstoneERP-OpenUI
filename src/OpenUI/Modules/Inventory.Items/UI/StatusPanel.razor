@@ -1,0 +1,10 @@
+@namespace OpenUI.Inventory
+<section class="status">
+    <small>Saved readiness</small>
+    <h2 class="@(Value.IsReady ? "ready" : "review")">@(Value.IsReady ? "Ready" : "Needs review")</h2>
+    @if (Value.Issues.Length != 0)
+    {
+        <ul>@foreach (var reason in Value.Issues) { <li><strong>@reason.Field</strong> · @reason.Message</li> }</ul>
+    }
+</section>
+@code { [Parameter, EditorRequired] public Readiness Value { get; set; } = default!; }

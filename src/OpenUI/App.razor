@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="icon" href="data:," />
+    <title>Part master · Oberstone</title>
+</head>
+<body>
+    <a class="skip" href="#workspace">Skip to workspace</a>
+    <header><nav aria-label="Main"><a href="/parts" class="brand"><span aria-hidden="true">⬡</span> Oberstone</a> <span>Inventory</span></nav></header>
+    <main id="workspace">
+        <Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Missing)">
+            <Found Context="route"><RouteView RouteData="route" /></Found>
+        </Router>
+    </main>
+    <div id="components-reconnect-modal" class="components-reconnect-hide" role="alert">
+        The editor disconnected. Unsaved changes may be lost. <a href="/parts" data-enhance-nav="false">Sign in again and reopen parts</a>
+    </div>
+    <div id="blazor-error-ui" role="alert">Session interrupted. <a href="/parts" data-enhance-nav="false">Reload parts</a>.</div>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
