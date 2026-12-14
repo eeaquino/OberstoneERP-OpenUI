@@ -2,6 +2,8 @@
 
 Standalone .NET 11 Blazor client. Open `/parts` to search or `/parts/{id}` to review a saved record without JavaScript. `/parts/new` and `/parts/{id}/edit` need a live Interactive Server connection. No custom host API routes, database, private packages or sibling checkouts are required.
 
+`/part-groups` supports paged search and hierarchy browsing. `/part-groups/{id}` shows direct children and a paged preview of parts in the subtree (up to 1,000 groups). Both pages work without JavaScript and require `Inventory.Items.Read`. Interactive `/part-groups/new`, `/part-groups/{id}/edit` and `/part-groups/{id}/archive` additionally require the respective group grants below. Only leaves can move. Edits preserve inactive status unless you choose reactivation. Archive requires a reason and affects only the selected group, not its children or parts.
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -13,6 +15,9 @@ $env:Api__Origin='https://localhost:7040' # replace with the actual API origin
 $env:Api__Permissions__0='Inventory.Items.Read'
 $env:Api__Permissions__1='Inventory.Items.Create'
 $env:Api__Permissions__2='Inventory.Items.Edit'
+$env:Api__Permissions__3='Inventory.Items.Groups.Create'
+$env:Api__Permissions__4='Inventory.Items.Groups.Edit'
+$env:Api__Permissions__5='Inventory.Items.Groups.Archive'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
@@ -25,6 +30,8 @@ Set `Api__Origin` to a trusted HTTPS origin (no path or credentials), `Authentic
 Hosted editors require WebSockets. Each socket owns a fresh circuit: reconnect and resume are rejected before Blazor can transfer the previous editor, even for the same user. A disconnect or token expiry can therefore lose unsaved edits. Sign in again if necessary and reload. Ordinary API save errors do not disconnect the editor. The gateway must close existing sockets on sign-out or account changes and prevent shared caching; a token on an open socket cannot reflect a change made elsewhere. Keep issuer and server clocks synchronized (no expiry grace period).
 
 ## Verification
+
+Optional keyboard regression: with the disposable `--serve` fixture running, use `node tests/Verification/group-search.mjs PORT` (Node 22+, trusted localhost certificate; optionally append the Chrome executable path). It tests Enter in parent search, a malformed response, retry and an explicit save. Use only the fixture port; the test changes fixture data.
 
 ```powershell
 dotnet build src/OpenUI -c Release

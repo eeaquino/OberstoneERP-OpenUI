@@ -1,0 +1,154 @@
+@namespace OpenUI.Inventory
+@inject PartGroupQueries Queries
+@inject PartGroupCommands Commands
+@inject ApiSession Session
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to change part groups.</noscript>
+<a href="@Back">← Cancel</a>
+<div class="bar">
+    <h1>@(Archive ? "Archive part group" : Id.HasValue ? "Edit part group" : "New part group")</h1>
+    @if (draft != null && (Archive ? draft.Reason.Length > 0 : Id.HasValue && draft.Dirty))
+    {
+        <span class="review">Unsaved changes</span>
+    }
+</div>
+@if (draft == null)
+{
+    @if (error != null) { <p role="alert" class="alert">@error <button disabled="@busy" @onclick="LoadAsync">Retry</button></p> }
+    else { <p role="status">Loading group…</p> }
+}
+else
+{
+    @if (!Archive)
+    {
+        <form id="parentSearch" @onsubmit="() => LookupAsync(search, 1)" @onsubmit:preventDefault></form>
+    }
+    <EditForm Model="draft" OnValidSubmit="SubmitAsync" @key="draft" FormName="group">
+        <fieldset disabled="@(busy || draft.Saving)">
+            @if (Archive)
+            {
+                <section>
+                    <h2>@draft.Code · @draft.Name</h2>
+                    <p>Only this group becomes inactive. Children and parts are not archived or moved. An inactive ancestor can block future changes.</p>
+                    <p><a href="@Back#impact" target="_blank" rel="noopener">Review affected parts (opens in a new tab)</a></p>
+                    <label>Reason (required, up to 500 characters)
+                        <textarea id="reason" required rows="4" maxlength="500" @bind="draft.Reason" @bind:event="oninput"></textarea>
+                    </label>
+                    <p>The API validates the reason but does not retain it as archive history.</p>
+                </section>
+            }
+            else if (parents != null)
+            {
+                <section class="grid">
+                    <label>Code (required)<input id="code" required maxlength="50" @bind="draft.Code" @bind:event="oninput" /></label>
+                    <label>Name (required)<input id="name" required maxlength="200" @bind="draft.Name" @bind:event="oninput" /></label>
+                    <label class="full">Description<textarea id="description" maxlength="500" @bind="draft.Description" @bind:event="oninput"></textarea></label>
+                    @if (draft.Original == null)
+                    {
+                        <label class="check"><input type="checkbox" @bind="draft.IsActive" /> Active</label>
+                    }
+                    else if (!draft.Original.IsActive)
+                    {
+                        <label class="check"><input type="checkbox" @bind="draft.IsActive" /> Reactivate this inactive group</label>
+                    }
+                    else { <span class="ready">Active</span> }
+                </section>
+                <section>
+                    <h2>Hierarchy</h2>
+                    <p>Only groups without children (including inactive children) can move. All ancestors must be active.</p>
+                    <div class="catalog">
+                        <label>Search parents<input form="parentSearch" type="search" @bind="search" @bind:event="oninput" /></label>
+                        <button form="parentSearch" type="submit">Find parents</button>
+                        @if (parents.Page > 1) { <button type="button" @onclick="() => LookupAsync(applied, parents.Page - 1)">Previous parents</button> }
+                        <span role="status">Page @parents.Page · @applied</span>
+                        @if (parents.HasMore) { <button type="button" @onclick="() => LookupAsync(applied, parents.Page + 1)">Next parents</button> }
+                    </div>
+                    <label>Parent group
+                        <select id="parentId" @bind="draft.ParentId">
+                            <option value="">None (root group)</option>
+                            @foreach (var parent in parents.Items)
+                            {
+                                <option disabled="@(!parent.Enabled)" value="@parent.Id">@parent.Label</option>
+                            }
+                        </select>
+                    </label>
+                </section>
+            }
+            <div class="actions">
+                @if (error != null) { <p class="alert" role="alert">@error</p> }
+                @if (draft.Issue is { } issue)
+                {
+                    <p class="alert" role="alert">@if (issue.Field != null) { <strong>@issue.Field: </strong> }@(issue.Detail ?? issue.Code ?? "Review your input.")</p>
+                }
+                @if (draft.Conflict) { <p class="alert" role="alert">The saved version changed. Copy your work before reloading.</p> }
+                <div class="bar">
+                    <a href="@Back">Cancel</a>
+                    @if (draft.Conflict || draft.Issue != null || error != null)
+                    {
+                        <button type="button" @onclick="LoadAsync">Discard changes and reload</button>
+                    }
+                    <button type="submit" disabled="@(draft.Conflict || (Archive ? !draft.ValidReason : !draft.Dirty || string.IsNullOrWhiteSpace(draft.Code) || string.IsNullOrWhiteSpace(draft.Name)))">
+                        @(draft.Saving ? "Saving…" : Archive ? "Archive group" : "Save group")
+                    </button>
+                </div>
+            </div>
+        </fieldset>
+    </EditForm>
+}
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    [Parameter] public bool Archive { get; set; }
+    GroupDraft? draft;
+    Results<Choice>? parents;
+    bool busy;
+    string search = "", applied = "";
+    string? error;
+    string Back => Id.HasValue ? $"/part-groups/{Id}" : "/part-groups";
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            var permission = Archive ? GroupPermissions.Archive : Id.HasValue ? GroupPermissions.Edit : GroupPermissions.Create;
+            if (!await Session.AllowsAsync(GroupPermissions.Read) || !await Session.AllowsAsync(permission))
+            {
+                error = "You don’t have permission for this operation.";
+                return;
+            }
+            var saved = Id.HasValue ? await Queries.DetailAsync(Id.Value) : null;
+            if (Archive && saved?.IsActive != true) { error = "This group is already inactive."; return; }
+            if (!Archive) parents = await Queries.ParentsAsync(Id, saved?.ParentId, null, 1);
+            draft = new(saved);
+            search = applied = "";
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+
+    async Task LookupAsync(string term, int page)
+    {
+        if (busy || draft == null || draft.Saving) return;
+        busy = true;
+        error = null;
+        try
+        {
+            parents = await Queries.ParentsAsync(Id, draft.ParentId, term, page);
+            applied = term;
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+
+    async Task SubmitAsync()
+    {
+        if (busy || draft == null) return;
+        error = null;
+        var id = Archive ? await Commands.ArchiveAsync(draft) : await Commands.SaveAsync(draft);
+        if (id.HasValue) Navigation.NavigateTo($"/part-groups/{id}", forceLoad: true);
+    }
+}

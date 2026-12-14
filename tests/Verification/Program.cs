@@ -116,6 +116,7 @@ fixture.Reset();
 Console.WriteLine("PASS: encoding, paging, inactive hydration, no-op guards, full 26-field roundtrip, replay, strong ETags 7–10, 422 and dirty 412");
 static string Payload(PartFields fields) => JsonSerializer.Serialize(fields, JsonSerializerOptions.Web);
 
+await fixture.CheckGroupsAsync(api);
 await using var site = Site.Build([], builder => {
     builder.WebHost.UseUrls("https://127.0.0.1:0");
     builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -141,6 +142,19 @@ foreach (var (route, text) in new[] { ("parts?search=steel&page=2", "page=3"), (
     Check(html.Contains(text) && !html.Contains(fixture.Secret), route);
 }
 Console.WriteLine("PASS: search, detail, create and edit HTML, no credential rendered");
+foreach (var route in new[] { "part-groups?search=A%2BB&page=2&includeInactive=true", "part-groups?tree=true", $"part-groups/{fixture.Id}?partsPage=2&childrenPage=2", "part-groups/new", $"part-groups/{fixture.Id}/edit", $"part-groups/{fixture.Id}/archive" })
+{
+    var calls = fixture.GroupCalls;
+    var html = await browser.GetStringAsync(route);
+    Check(html.Contains("href=\"/parts\"") && html.Contains("href=\"/part-groups\"") && !html.Contains(fixture.Secret), route);
+    if (route.EndsWith("/edit") || route.EndsWith("/new") || route.EndsWith("/archive"))
+        Check(html.Contains("<!--Blazor:") && fixture.GroupCalls == calls, "Interactive only: " + route);
+    else if (route.Contains("partsPage"))
+        Check(html.Contains("BR-20") && html.Contains("Child group") && html.Contains("partsPage=3") && html.Contains("childrenPage=3") && html.Contains($"/part-groups/{fixture.Group}"), "Group relationships and impact");
+    else if (route.Contains("tree")) Check(html.Contains("Top group"), "Group hierarchy");
+    else Check(html.Contains("Materials") && html.Contains("page=3") && html.Contains("A%2BB") && html.Contains("includeInactive=true"), "Group paging");
+}
+Console.WriteLine("PASS: Part Groups SSR list, hierarchy, relationships and impact, interactive writes");
 await using var production = Site.Build([], builder => {
     builder.WebHost.UseUrls("https://127.0.0.1:0");
     builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -171,8 +185,10 @@ sealed class FixtureUser(string secret) : Microsoft.AspNetCore.Components.Author
         Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(ApiUser.Local(secret, ["*"])));
 }
 
-sealed class Fixture : HttpMessageHandler
+sealed partial class Fixture : HttpMessageHandler
 {
+    public Guid Group => group;
+    public int GroupCalls;
     public string Secret { get; } = Guid.NewGuid().ToString("N");
     public Guid Id { get; } = Guid.NewGuid();
     readonly Guid group = Guid.NewGuid(), family = Guid.NewGuid(), unit = Guid.NewGuid(), purchase = Guid.NewGuid(), sales = Guid.NewGuid(), production = Guid.NewGuid();
@@ -200,6 +216,13 @@ sealed class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (path.StartsWith(GroupRoot)) GroupCalls++;
+        if (path == malformedPath || BrowserMode && path == GroupRoot + "/options" && QueryHelpers.ParseQuery(LastQuery).GetValueOrDefault("search") == "Malformed")
+            return Json(malformedPage);
+        if (path.StartsWith(GroupRoot) && path != GroupRoot + "/options" && path != GroupRoot + "/hydrate")
+            return await GroupResponseAsync(request, path, item, ct);
+        if (path == GroupRoot + "/hydrate" && !LastQuery.Contains(group.ToString()))
+            return Json(new { items = Array.Empty<object>() });
         if (path == parts + "/hydrate" && request.Method == HttpMethod.Get)
         {
             Hydrations++;

@@ -26,6 +26,8 @@ public static class Site
             s.GetRequiredService<AuthenticationStateProvider>()));
         services.AddScoped<PartQueries>();
         services.AddScoped<PartCommands>();
+        services.AddScoped<PartGroupQueries>();
+        services.AddScoped<PartGroupCommands>();
         configure?.Invoke(builder);
         var config = builder.Configuration;
         var key = builder.Environment.IsDevelopment() ? config["Api:DevelopmentKey"] : null;

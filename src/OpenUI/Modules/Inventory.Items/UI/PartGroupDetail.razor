@@ -1,0 +1,94 @@
+@page "/part-groups/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject PartGroupQueries Queries
+@inject ApiSession Session
+
+<a href="/part-groups">← Part Groups</a>
+@if (error != null) { <p role="alert" class="alert">@error <a href="@Link()">Retry</a></p> }
+else if (group != null)
+{
+    <div class="bar">
+        <div><small>@group.Code · @(group.IsActive ? "Active" : "Inactive")</small><h1>@group.Name</h1></div>
+        <nav aria-label="Group actions">
+            @if (archive && group.IsActive) { <a href="/part-groups/@Id/archive">Archive</a> }
+            @if (edit) { <a class="button" href="/part-groups/@Id/edit">Edit group</a> }
+        </nav>
+    </div>
+    <section>
+        <p>@group.Description</p>
+        @if (group.ParentId is Guid parent) { <p>Parent: <a href="/part-groups/@parent">@parentLabel</a></p> }
+        else { <p>Root group · No parent</p> }
+        <h2>Direct children (including inactive)</h2>
+        @if (children != null)
+        {
+            @if (children.Items.Length == 0) { <p>No children on this page.</p> }
+            <ul>
+                @foreach (var child in children.Items)
+                {
+                    <li><a href="/part-groups/@child.Id">@child.Code · @child.Name</a> @(child.IsActive ? "" : "(inactive)")</li>
+                }
+            </ul>
+            <nav aria-label="Children pagination">
+                @if (children.Page > 1) { <a href="@Link(children.Page - 1)">Previous children</a> }
+                <span>Page @children.Page</span>
+                @if (children.HasMore) { <a href="@Link(children.Page + 1)">Next children</a> }
+            </nav>
+        }
+    </section>
+    <section id="impact">
+        <h2>Affected parts</h2>
+        <p>Preview includes this group and its descendants. Archiving does not archive children or parts.</p>
+        @if (impactError != null) { <p role="alert" class="alert">@impactError <a href="@Link()#impact">Retry preview</a></p> }
+        else if (parts != null)
+        {
+            @if (parts.Items.Length == 0) { <p>No parts on this page.</p> }
+            <ul>
+                @foreach (var part in parts.Items)
+                {
+                    <li><a href="/parts/@part.Id">@part.PartNumber · @part.Name</a></li>
+                }
+            </ul>
+            <nav aria-label="Affected parts pagination">
+                @if (parts.Page > 1) { <a href="@Link(partsPage: parts.Page - 1)#impact">Previous parts</a> }
+                <span>Page @parts.Page</span>
+                @if (parts.HasMore) { <a href="@Link(partsPage: parts.Page + 1)#impact">Next parts</a> }
+            </nav>
+        }
+    </section>
+}
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery] public int ChildrenPage { get; set; }
+    [SupplyParameterFromQuery] public int PartsPage { get; set; }
+    PartGroup? group;
+    Results<PartGroup>? children;
+    Results<Part>? parts;
+    bool edit, archive;
+    string? error, impactError, parentLabel;
+    string Link(int? childrenPage = null, int? partsPage = null) =>
+        $"/part-groups/{Id}?childrenPage={Math.Max(1, childrenPage ?? ChildrenPage)}&partsPage={Math.Max(1, partsPage ?? PartsPage)}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            if (!await Session.AllowsAsync(GroupPermissions.Read)) { error = "You don’t have permission to view groups."; return; }
+            edit = await Session.AllowsAsync(GroupPermissions.Edit);
+            archive = await Session.AllowsAsync(GroupPermissions.Archive);
+            group = await Queries.DetailAsync(Id);
+            if (group.ParentId is Guid id)
+            {
+                try
+                {
+                    var parent = await Queries.DetailAsync(id);
+                    parentLabel = $"{parent.Code} · {parent.Name}" + (parent.IsActive ? "" : " (inactive)");
+                }
+                catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { parentLabel = $"Unavailable ({id})"; }
+            }
+            children = await Queries.ChildrenAsync(Id, ChildrenPage, true);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); return; }
+        try { parts = await Queries.AffectedAsync(Id, PartsPage); }
+        catch (Exception e) when (ApiSession.Error(e) != null) { impactError = $"{ApiSession.Error(e)} Preview is limited to 1,000 groups."; }
+    }
+}

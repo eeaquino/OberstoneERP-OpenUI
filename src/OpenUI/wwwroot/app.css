@@ -6,6 +6,7 @@ main { padding-block:2rem 5rem; }
 header { background:#132e40; color:#d1e4eb; border-bottom:4px solid #23ab96; }
 nav,.bar,.filters,.check { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
 nav { gap:1.5rem; }
+header nav a { color:#d1e4eb; }
 .brand { color:white; text-decoration:none; font-size:1.25rem; }
 .brand span { color:#66e1c7; }
 a { color:var(--teal); text-underline-offset:.2em; font-weight:650; }

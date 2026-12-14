@@ -1,0 +1,9 @@
+@page "/part-groups/{Id:guid}/archive"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+
+<GroupForm Id="Id" Archive="true" />
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

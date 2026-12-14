@@ -1,0 +1,10 @@
+@page "/part-groups/new"
+@page "/part-groups/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+
+<GroupForm Id="Id" />
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+}

@@ -1,0 +1,78 @@
+@page "/part-groups"
+@namespace OpenUI.Inventory
+@inject PartGroupQueries Queries
+@inject ApiSession Session
+
+<div class="bar">
+    <div><small>Part master</small><h1>Part Groups</h1></div>
+    @if (create) { <a class="button" href="/part-groups/new">＋ New part group</a> }
+</div>
+<nav aria-label="Browse groups">
+    <a href="/part-groups">Search all groups</a>
+    <a href="@TreeLink(null)">Browse hierarchy</a>
+    @if (parent != null)
+    {
+        <a href="@TreeLink(parent.ParentId)">↑ Up one level</a>
+    }
+</nav>
+<form class="filters" method="get" action="/part-groups">
+    @if (Tree)
+    {
+        <input type="hidden" name="tree" value="true" />
+        @if (ParentId.HasValue) { <input type="hidden" name="parentId" value="@ParentId" /> }
+    }
+    else
+    {
+        <label>Search groups<input type="search" name="search" value="@Search" placeholder="Code or name" /></label>
+    }
+    <label class="check"><input type="checkbox" name="includeInactive" value="true" checked="@IncludeInactive" /> Include inactive</label>
+    <button>@(Tree ? "Apply" : "Search")</button><a href="/part-groups">Reset</a>
+</form>
+@if (error != null) { <p role="alert" class="alert">@error <a href="@Link(Page)">Retry</a></p> }
+else if (rows != null)
+{
+    @if (parent != null) { <h2>Children of <a href="/part-groups/@parent.Id">@parent.Code · @parent.Name</a></h2> }
+    else if (Tree) { <h2>Root groups</h2> }
+    @if (rows.Items.Length == 0) { <p>No groups found on this page.</p> }
+    <ul class="records">
+        @foreach (var row in rows.Items)
+        {
+            <li><a href="/part-groups/@row.Id"><b>@row.Code</b> @row.Name</a>
+                <span>@(row.ParentId == null ? "Root" : "Child group")</span>
+                <span class="@(row.IsActive ? "ready" : "review")">@(row.IsActive ? "Active" : "Inactive")</span>
+                <a href="@TreeLink(row.Id)" aria-label="Browse children of @row.Code">Children →</a>
+            </li>
+        }
+    </ul>
+    <nav aria-label="Groups pagination">
+        @if (rows.Page > 1) { <a href="@Link(rows.Page - 1)">← Previous</a> }
+        <span>Page @rows.Page</span>
+        @if (rows.HasMore) { <a href="@Link(rows.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; }
+    [SupplyParameterFromQuery] public bool IncludeInactive { get; set; }
+    [SupplyParameterFromQuery] public bool Tree { get; set; }
+    [SupplyParameterFromQuery] public Guid? ParentId { get; set; }
+    PartGroup? parent;
+    Results<PartGroup>? rows;
+    bool create;
+    string? error;
+    string TreeLink(Guid? id, int page = 1) => PartQueries.SearchUrl("/part-groups?tree=true", null, page, IncludeInactive)
+        + (id.HasValue ? $"&parentId={id}" : "");
+    string Link(int page) => Tree ? TreeLink(ParentId, page) : PartQueries.SearchUrl("/part-groups", Search, page, IncludeInactive);
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            if (!await Session.AllowsAsync(GroupPermissions.Read)) { error = "You don’t have permission to view groups."; return; }
+            create = await Session.AllowsAsync(GroupPermissions.Create);
+            if (Tree && ParentId is Guid id) parent = await Queries.DetailAsync(id);
+            rows = Tree ? await Queries.ChildrenAsync(ParentId, Page, IncludeInactive)
+                : await Queries.SearchAsync(Search, Page, IncludeInactive);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

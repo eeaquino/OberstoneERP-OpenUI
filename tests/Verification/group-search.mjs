@@ -1,0 +1,77 @@
+// Run against the disposable --serve fixture only: node group-search.mjs PORT [chrome-path]
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const port = Number(process.argv[2]);
+assert(Number.isInteger(port) && port > 0 && port <= 65535);
+const profile = mkdtempSync(join(tmpdir(), 'openui-groups-'));
+const chrome = spawn(process.argv[3] ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', [
+    '--headless=new', '--no-first-run', '--disable-background-networking', '--remote-debugging-pipe',
+    '--user-data-dir=' + profile, 'about:blank'
+], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+
+// Drive a real keyboard event without a browser automation package or a listening debug port.
+let buffer = '', sequence = 0, sessionId;
+const pending = new Map();
+chrome.stdio[4].setEncoding('utf8').on('data', data => {
+    const messages = (buffer + data).split('\0');
+    buffer = messages.pop();
+    for (const raw of messages) {
+        const message = JSON.parse(raw);
+        pending.get(message.id)?.(message);
+        pending.delete(message.id);
+    }
+});
+function send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+        const id = ++sequence;
+        pending.set(id, response => response.error ? reject(response.error) : resolve(response.result));
+        chrome.stdio[3].write(JSON.stringify({ method, params, id, sessionId }) + '\0');
+    });
+}
+async function evaluate(expression) {
+    return (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+}
+async function wait(condition) {
+    const deadline = Date.now() + 7000;
+    while (!await evaluate(condition)) {
+        if (Date.now() > deadline) throw Error(`${condition}: ${await evaluate('document.body.innerText')}`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+}
+async function fill(selector, text) {
+    await evaluate(`{ const input = document.querySelector('${selector}'); input.focus(); input.select(); }`);
+    await send('Input.insertText', { text });
+}
+async function search(text) {
+    await fill('input[type=search]', text);
+    for (const type of ['keyDown', 'keyUp'])
+        await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await wait(`location.pathname !== '/part-groups/new' || document.querySelector('.alert') || document.querySelector('[role=status]')?.innerText.includes('${text}')`);
+    assert.equal(await evaluate('location.pathname'), '/part-groups/new', 'Enter unexpectedly saved the group');
+    assert.equal(await evaluate('document.querySelector("#name").value'), 'Keyboard test');
+}
+try {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
+    await send('Page.navigate', { url: `https://localhost:${port}/part-groups/new` });
+    await wait('document.querySelector("#parentId") != null');
+    await fill('#code', 'KEY');
+    await fill('#name', 'Keyboard test');
+    await wait('!document.querySelector(".actions button[type=submit]").disabled');
+    await search('B & C');
+    await wait('document.querySelector("#parentId").innerText.includes("FOUND")');
+    await search('Malformed');
+    await wait('document.querySelector(".alert")?.innerText.includes("unreadable")');
+    await search('Retry');
+    await wait('!document.querySelector(".alert") && document.querySelector("[role=status]").innerText.includes("Retry")');
+    assert.equal(await evaluate('document.querySelector("#code").value'), 'KEY');
+    await evaluate('document.querySelector(".actions button[type=submit]").click()');
+    await wait('document.querySelector("h1")?.innerText === "Keyboard test"');
+    console.log('PASS: Enter finds parents, malformed lookup preserves the draft, retry and explicit Save succeed');
+} finally {
+    await send('Browser.close');
+}

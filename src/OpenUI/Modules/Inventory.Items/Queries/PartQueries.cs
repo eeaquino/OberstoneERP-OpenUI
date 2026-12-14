@@ -51,19 +51,43 @@ public sealed class PartQueries(ApiSession api)
             Catalog.Units => ("uoms", [current?.BaseUomId, current?.PurchaseUomId, current?.SalesUomId, current?.ProductionUomId]),
             _ => throw new ArgumentOutOfRangeException(nameof(catalog))
         };
+        return await CatalogAsync(resource, selected, search, page);
+    }
+
+    internal async Task<Results<Choice>> CatalogAsync(string resource, Guid?[] selected, string? search, int page)
+    {
+        bool units = resource == "uoms";
         var path = $"/api/v1/{resource}";
         var options = await ReadAsync<Results<Choice>>(SearchUrl(path + "/options", search, page, false));
+        ValidateRows(options.Items, x => x.Id);
         var rows = options.Items.ToDictionary(x => x.Id);
         var missing = selected.OfType<Guid>().Distinct().Where(id => id != Guid.Empty && !rows.ContainsKey(id)).ToArray();
         if (missing.Length > 0)
         {
-            var saved = catalog == Catalog.Units
+            var saved = units
                 ? await ReadAsync<Choice[]>(path + "/hydrate", new { ids = missing })
                 : (await ReadAsync<Results<Choice>>($"{path}/hydrate?ids={string.Join(',', missing)}")).Items;
-            foreach (var row in saved) rows[row.Id] = row with { IsSelectable = catalog != Catalog.Units && row.IsActive };
+            ValidateRows(saved, x => x.Id);
+            foreach (var row in saved)
+            {
+                if (!missing.Contains(row.Id)) throw new JsonException("Unexpected hydration ID.");
+                rows[row.Id] = row with { IsSelectable = !units && row.IsActive };
+            }
             foreach (var id in missing) rows.TryAdd(id, new(id, "Unresolved", id.ToString(), false, false, false));
         }
         return options with { Items = [.. rows.Values] };
+    }
+
+    internal static void ValidateRows<T>(T[]? rows, Func<T, Guid> getId)
+    {
+        if (rows == null) throw new JsonException("Missing items.");
+        var ids = new HashSet<Guid>();
+        foreach (var row in rows)
+        {
+            if (row == null) throw new JsonException("Missing item.");
+            var id = getId(row);
+            if (id == Guid.Empty || !ids.Add(id)) throw new JsonException("Invalid or duplicate item ID.");
+        }
     }
 
     async Task<T> ReadAsync<T>(string path, object? data = null)
