@@ -1,0 +1,110 @@
+@namespace OpenUI.Inventory
+@inject ProductFamilyQueries Queries
+@inject ProductFamilyCommands Commands
+@inject ApiSession Session
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to change product families.</noscript>
+<a href="@Back">← Cancel</a>
+<div class="bar">
+    <h1>@(Archive ? "Archive product family" : Id.HasValue ? "Edit product family" : "New product family")</h1>
+    @if (draft != null && (Archive ? draft.Reason.Length > 0 : Id.HasValue && draft.Dirty))
+    {
+        <span class="review">Unsaved changes</span>
+    }
+</div>
+@if (draft == null)
+{
+    @if (error != null) { <p role="alert" class="alert">@error <button disabled="@busy" @onclick="LoadAsync">Retry</button></p> }
+    else { <p role="status">Loading family…</p> }
+}
+else
+{
+    <EditForm Model="draft" OnValidSubmit="SubmitAsync" @key="draft" FormName="family">
+        <fieldset disabled="@(busy || draft.Saving)">
+            @if (Archive)
+            {
+                <section>
+                    <h2>@draft.Code · @draft.Name</h2>
+                    <label>Reason (required, up to 500 characters)
+                        <textarea id="reason" required rows="4" maxlength="500" @bind="draft.Reason" @bind:event="oninput"></textarea>
+                    </label>
+                    <p>The API validates the reason but does not retain it as archive history.</p>
+                </section>
+            }
+            else
+            {
+                <section class="grid">
+                    <label>Code (required)<input id="code" required maxlength="50" @bind="draft.Code" @bind:event="oninput" /></label>
+                    <label>Name (required)<input id="name" required maxlength="200" @bind="draft.Name" @bind:event="oninput" /></label>
+                    <label class="full">Description<textarea id="description" maxlength="500" @bind="draft.Description" @bind:event="oninput"></textarea></label>
+                    @if (draft.Original == null)
+                    {
+                        <label class="check"><input type="checkbox" @bind="draft.IsActive" /> Active</label>
+                    }
+                    else if (!draft.Original.IsActive)
+                    {
+                        <label class="check"><input type="checkbox" @bind="draft.IsActive" /> Reactivate this inactive family</label>
+                    }
+                    else { <span class="ready">Active</span> }
+                </section>
+            }
+            <div class="actions">
+                @if (error != null) { <p class="alert" role="alert">@error</p> }
+                @if (draft.Issue is { } issue)
+                {
+                    <p class="alert" role="alert">@if (issue.Field != null) { <strong>@issue.Field: </strong> }@(issue.Detail ?? issue.Code ?? "Review your input.")</p>
+                }
+                @if (draft.Conflict) { <p class="alert" role="alert">The saved version changed. Copy your work before reloading.</p> }
+                <div class="bar">
+                    <a href="@Back">Cancel</a>
+                    @if (draft.Conflict || draft.Issue != null || error != null)
+                    {
+                        <button type="button" @onclick="LoadAsync">Discard changes and reload</button>
+                    }
+                    <button type="submit" disabled="@(draft.Conflict || (Archive ? !draft.ValidReason : !draft.CanSave))">
+                        @(draft.Saving ? "Saving…" : Archive ? "Archive family" : "Save family")
+                    </button>
+                </div>
+            </div>
+        </fieldset>
+    </EditForm>
+}
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    [Parameter] public bool Archive { get; set; }
+    FamilyDraft? draft;
+    bool busy;
+    string? error;
+    string Back => Id.HasValue ? $"/product-families/{Id}" : "/product-families";
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            var permission = Archive ? FamilyPermissions.Archive : Id.HasValue ? FamilyPermissions.Edit : FamilyPermissions.Create;
+            if (!await Session.AllowsAsync(FamilyPermissions.Read) || !await Session.AllowsAsync(permission))
+            {
+                error = "You don’t have permission for this operation.";
+                return;
+            }
+            var saved = Id.HasValue ? await Queries.DetailAsync(Id.Value) : null;
+            if (Archive && saved?.IsActive != true) { error = "This family is already inactive."; return; }
+            draft = new(saved);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+
+    async Task SubmitAsync()
+    {
+        if (busy || draft == null) return;
+        error = null;
+        var id = Archive ? await Commands.ArchiveAsync(draft) : await Commands.SaveAsync(draft);
+        if (id.HasValue) Navigation.NavigateTo($"/product-families/{id}", forceLoad: true);
+    }
+}

@@ -1,0 +1,42 @@
+@page "/product-families/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject ProductFamilyQueries Queries
+@inject ApiSession Session
+
+<a href="/product-families">← Product Families</a>
+@if (error != null)
+{
+    <p role="alert" class="alert">@error <a href="/product-families/@Id">Retry</a></p>
+}
+else if (family != null)
+{
+    <div class="bar">
+        <div><small>Product family · @family.Code</small><h1>@family.Name</h1></div>
+        <nav aria-label="Family actions">
+            @if (archive && family.IsActive) { <a href="/product-families/@Id/archive">Archive</a> }
+            @if (edit) { <a class="button" href="/product-families/@Id/edit">Edit family</a> }
+        </nav>
+    </div>
+    <section>
+        <span class="@(family.IsActive ? "ready" : "review")">@(family.IsActive ? "Active" : "Inactive")</span>
+        <p>@family.Description</p>
+        <small>Version @family.Version</small>
+    </section>
+}
+@code {
+    [Parameter] public Guid Id { get; set; }
+    ProductFamily? family;
+    bool edit, archive;
+    string? error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            family = await Queries.DetailAsync(Id);
+            edit = await Session.AllowsAsync(FamilyPermissions.Edit);
+            archive = await Session.AllowsAsync(FamilyPermissions.Archive);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

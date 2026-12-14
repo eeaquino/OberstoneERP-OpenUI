@@ -4,6 +4,8 @@ Standalone .NET 11 Blazor client. Open `/parts` to search or `/parts/{id}` to re
 
 `/part-groups` supports paged search and hierarchy browsing. `/part-groups/{id}` shows direct children and a paged preview of parts in the subtree (up to 1,000 groups). Both pages work without JavaScript and require `Inventory.Items.Read`. Interactive `/part-groups/new`, `/part-groups/{id}/edit` and `/part-groups/{id}/archive` additionally require the respective group grants below. Only leaves can move. Edits preserve inactive status unless you choose reactivation. Archive requires a reason and affects only the selected group, not its children or parts.
 
+`/product-families` supports paged search by code or name and an Include inactive filter. This flat list and `/product-families/{id}` work without JavaScript and require `Inventory.Items.Read`. Interactive `/product-families/new`, `/product-families/{id}/edit` and `/product-families/{id}/archive` additionally require the respective Families grants below. You can create an inactive family or explicitly reactivate one while editing. To deactivate, archive with a nonblank reason (up to 500 trimmed characters). The API validates the reason but does not store archive history.
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -18,6 +20,9 @@ $env:Api__Permissions__2='Inventory.Items.Edit'
 $env:Api__Permissions__3='Inventory.Items.Groups.Create'
 $env:Api__Permissions__4='Inventory.Items.Groups.Edit'
 $env:Api__Permissions__5='Inventory.Items.Groups.Archive'
+$env:Api__Permissions__6='Inventory.Items.Families.Create'
+$env:Api__Permissions__7='Inventory.Items.Families.Edit'
+$env:Api__Permissions__8='Inventory.Items.Families.Archive'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 

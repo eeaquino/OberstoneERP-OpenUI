@@ -56,6 +56,9 @@ internal static class HostedAuthChecks
             var html = await browser.GetStringAsync("/parts");
             if (!html.Contains("No parts found") || html.Contains(token) || probe.Last != token || html.Contains("/parts/new") != (token == first))
                 throw new Exception("Hosted SSR did not use only this user's validated token and permissions");
+            var families = await browser.GetStringAsync("/product-families");
+            if (families.Contains(token) || families.Contains("/product-families/new") || families.Contains("No families found") != (token != first))
+                throw new Exception("Family SSR must require Read and must not accept part creation grants");
         }
         foreach (var token in new[] { Token(alice, -1), Token(Guid.Empty) })
         {

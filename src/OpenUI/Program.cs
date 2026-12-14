@@ -28,6 +28,8 @@ public static class Site
         services.AddScoped<PartCommands>();
         services.AddScoped<PartGroupQueries>();
         services.AddScoped<PartGroupCommands>();
+        services.AddScoped<ProductFamilyQueries>();
+        services.AddScoped<ProductFamilyCommands>();
         configure?.Invoke(builder);
         var config = builder.Configuration;
         var key = builder.Environment.IsDevelopment() ? config["Api:DevelopmentKey"] : null;

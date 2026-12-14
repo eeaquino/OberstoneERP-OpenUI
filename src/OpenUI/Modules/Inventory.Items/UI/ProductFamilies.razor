@@ -1,0 +1,50 @@
+@page "/product-families"
+@namespace OpenUI.Inventory
+@inject ProductFamilyQueries Queries
+@inject ApiSession Session
+
+<div class="bar">
+    <div><small>Part master</small><h1>Product Families</h1></div>
+    @if (create) { <a class="button" href="/product-families/new">＋ New product family</a> }
+</div>
+<form class="filters" method="get" action="/product-families">
+    <label>Search families<input type="search" name="search" value="@Search" placeholder="Code or name" /></label>
+    <label class="check"><input type="checkbox" name="includeInactive" value="true" checked="@IncludeInactive" /> Include inactive</label>
+    <button>Search</button><a href="/product-families">Reset</a>
+</form>
+@if (error != null) { <p role="alert" class="alert">@error <a href="@Link(Page)">Retry</a></p> }
+else if (rows != null)
+{
+    @if (rows.Items.Length == 0) { <p>No families found on this page.</p> }
+    <ul class="records">
+        @foreach (var row in rows.Items)
+        {
+            <li><a href="/product-families/@row.Id"><b>@row.Code</b> @row.Name</a>
+                <span class="@(row.IsActive ? "ready" : "review")">@(row.IsActive ? "Active" : "Inactive")</span>
+            </li>
+        }
+    </ul>
+    <nav aria-label="Family pagination">
+        @if (rows.Page > 1) { <a href="@Link(rows.Page - 1)">← Previous</a> }
+        <span>Page @rows.Page</span>
+        @if (rows.HasMore) { <a href="@Link(rows.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; }
+    [SupplyParameterFromQuery] public bool IncludeInactive { get; set; }
+    Results<ProductFamily>? rows;
+    bool create;
+    string? error;
+    string Link(int page) => PartQueries.SearchUrl("/product-families", Search, page, IncludeInactive);
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            rows = await Queries.SearchAsync(Search, Page, IncludeInactive);
+            create = await Session.AllowsAsync(FamilyPermissions.Create);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

@@ -1,0 +1,10 @@
+﻿@page "/product-families/new"
+@page "/product-families/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+
+<FamilyForm Id="Id" />
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+}

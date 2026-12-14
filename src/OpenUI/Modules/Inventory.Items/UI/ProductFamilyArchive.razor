@@ -1,0 +1,9 @@
+﻿@page "/product-families/{Id:guid}/archive"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+
+<FamilyForm Id="Id" Archive="true" />
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

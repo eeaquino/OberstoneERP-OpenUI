@@ -155,6 +155,7 @@ foreach (var route in new[] { "part-groups?search=A%2BB&page=2&includeInactive=t
     else Check(html.Contains("Materials") && html.Contains("page=3") && html.Contains("A%2BB") && html.Contains("includeInactive=true"), "Group paging");
 }
 Console.WriteLine("PASS: Part Groups SSR list, hierarchy, relationships and impact, interactive writes");
+await fixture.CheckFamiliesAsync(browser, api);
 await using var production = Site.Build([], builder => {
     builder.WebHost.UseUrls("https://127.0.0.1:0");
     builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -179,10 +180,10 @@ if (args.Contains("--serve"))
 
 static void Check(bool ok, string scenario) { if (!ok) throw new Exception(scenario); }
 
-sealed class FixtureUser(string secret) : Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider
+sealed class FixtureUser(string secret, string[]? permissions = null) : Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider
 {
     public override Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState> GetAuthenticationStateAsync() =>
-        Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(ApiUser.Local(secret, ["*"])));
+        Task.FromResult(new Microsoft.AspNetCore.Components.Authorization.AuthenticationState(ApiUser.Local(secret, permissions ?? ["*"])));
 }
 
 sealed partial class Fixture : HttpMessageHandler
@@ -216,6 +217,8 @@ sealed partial class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (path.StartsWith(FamilyRoot) && path != FamilyRoot + "/options" && path != FamilyRoot + "/hydrate")
+            return await FamilyResponseAsync(request, path, ct);
         if (path.StartsWith(GroupRoot)) GroupCalls++;
         if (path == malformedPath || BrowserMode && path == GroupRoot + "/options" && QueryHelpers.ParseQuery(LastQuery).GetValueOrDefault("search") == "Malformed")
             return Json(malformedPage);
