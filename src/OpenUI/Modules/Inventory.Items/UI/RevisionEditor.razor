@@ -1,0 +1,122 @@
+@page "/parts/{PartId:guid}/revisions/new"
+@page "/parts/{PartId:guid}/revisions/{Id:guid}/{Operation}"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject RevisionQueries Queries
+@inject RevisionCommands Commands
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to change revisions.</noscript>
+<a href="@Back">← Cancel</a>
+@if (draft == null)
+{
+    @if (error != null) { <p role="alert" class="alert">@error <button @onclick="LoadAsync" disabled="@busy">Retry</button></p> }
+    else { <p role="status">Loading revision…</p> }
+}
+else
+{
+    var f = draft.Fields;
+    <div class="bar">
+        <div><small>@draft.Parent.PartNumber · @draft.Original?.RevisionCode</small><h1>@draft.Label revision</h1></div>
+        @if (draft.Dirty) { <span class="review">Unsaved changes</span> }
+    </div>
+    <EditForm Model="draft" OnValidSubmit="SaveAsync" @key="draft" FormName="revision">
+        <fieldset disabled="@(busy || draft.Saving)">
+            <section>
+                @if (draft.Original is { } saved)
+                {
+                    <h2>@saved.RevisionCode · @saved.Status · Version @saved.Version</h2>
+                    @if (Operation != "edit")
+                    {
+                        <p class="revision-text">@saved.Specification</p>
+                        <p class="revision-text">@saved.Notes</p>
+                        <p>@(saved.IsDefault ? "Default" : "Nondefault") · @(saved.EffectiveFrom?.ToString("O") ?? "No start") – @(saved.EffectiveTo?.ToString("O") ?? "Open") (exclusive)</p>
+                    }
+                }
+                @if (draft.Action is "new" or "edit" or "clone")
+                {
+                    <div class="grid">
+                        <label>Revision code<input id="revisionCode" @bind="f.RevisionCode" @bind:event="oninput" maxlength="50" required /></label>
+                        @if (draft.Action == "clone")
+                        {
+                            <p>Copies specification, notes, dates and default flag into a new draft. Check the interval before submission.</p>
+                        }
+                        else
+                        {
+                            <label class="check"><InputCheckbox @bind-Value="f.IsDefault" /> Default revision</label>
+                            <label>Effective from<InputDate @bind-Value="f.EffectiveFrom" /></label>
+                            <label>Effective until (exclusive)<InputDate @bind-Value="f.EffectiveTo" /></label>
+                            <label class="full">Specification<textarea @bind="f.Specification" @bind:event="oninput" rows="5" maxlength="1000"></textarea></label>
+                            <label class="full">Notes<textarea @bind="f.Notes" @bind:event="oninput" rows="4" maxlength="2000"></textarea></label>
+                        }
+                    </div>
+                }
+                @if (draft.Action == "release") { <p>Release requires a start date and readiness checks. It does not close a previous default. Released details cannot be edited.</p> }
+                @if (draft.Action == "obsolete") { <p>This removes the revision from effective lookups immediately, even for earlier dates.</p> }
+                @if (draft.NeedsReason)
+                {
+                    <label>Reason (required, up to 500 characters)<textarea @bind="draft.Reason" @bind:event="oninput" maxlength="500" required></textarea></label>
+                }
+                @if (draft.Action == "delete")
+                {
+                    <label class="check"><InputCheckbox @bind-Value="draft.Confirmed" /> Delete draft @draft.Original?.RevisionCode. This cannot be undone.</label>
+                }
+            </section>
+            <div class="actions">
+                @if (error != null) { <p role="alert" class="alert">@error</p> }
+                @if (draft.Issue is { } issue)
+                {
+                    <p class="alert" role="alert"><strong>@issue.Field @issue.Code</strong> @(issue.Detail ?? "Review this action and try again.")</p>
+                }
+                @if (draft.Conflict) { <p class="alert" role="alert">The saved version changed. Copy your work before reloading.</p> }
+                <div class="bar">
+                    <a href="@Back">Cancel</a>
+                    @if (draft.Conflict || draft.Issue != null || error != null)
+                    {
+                        <button type="button" @onclick="LoadAsync">Discard changes and reload</button>
+                    }
+                    <button type="submit" disabled="@(!draft.CanSave || error != null)">@(draft.Saving ? "Saving…" : draft.Action == "edit" ? "Save draft" : draft.Label)</button>
+                </div>
+            </div>
+        </fieldset>
+    </EditForm>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid? Id { get; set; }
+    [Parameter] public string? Operation { get; set; }
+    string Root => $"/parts/{PartId}/revisions";
+    string Back => Id.HasValue ? $"{Root}/{Id}" : Root;
+    RevisionDraft? draft;
+    string? error;
+    bool busy;
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (!await Session.AllowsAsync(RevisionDraft.Read)) { error = "Read permission required."; return; }
+            var part = await Parts.DetailAsync(PartId);
+            var saved = Id.HasValue ? await Queries.DetailAsync(PartId, Id.Value) : null;
+            var next = new RevisionDraft(part, saved, Operation ?? "new");
+            if (!next.Allowed) { error = "This action is unavailable for the current status."; return; }
+            if (!await Session.AllowsAsync(next.Permission)) { error = "You don’t have permission for this operation."; return; }
+            draft = next;
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+
+    async Task SaveAsync()
+    {
+        if (busy || draft == null || error != null) return;
+        if (await Commands.SaveAsync(draft) is Guid id)
+            Navigation.NavigateTo(draft.Action == "delete" ? Root : $"{Root}/{id}", forceLoad: true);
+    }
+}

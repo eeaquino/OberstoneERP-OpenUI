@@ -1,0 +1,76 @@
+@page "/parts/{PartId:guid}/revisions/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject RevisionQueries Queries
+@inject PartQueries Parts
+
+<a href="@Root">← Part revisions</a>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Link(Page)">Retry</a></p> }
+else if (saved == null || history == null) { <p role="status">Loading revision…</p> }
+else
+{
+    <div class="bar"><div><small>@part?.PartNumber · Version @saved.Version</small><h1>Revision @saved.RevisionCode</h1></div>
+        <strong class="review">@saved.Status</strong>
+    </div>
+    <nav aria-label="Revision actions">
+        @foreach (var choice in actions) { <a class="button" href="@Root/@Id/@choice.Action">@choice.Label</a> }
+    </nav>
+    <div class="split">
+        <section>
+            <h2>Specification</h2><p class="revision-text">@saved.Specification</p>
+            <h2>Notes</h2><p class="revision-text">@saved.Notes</p>
+        </section>
+        <section>
+            <h2>Effectivity and approval</h2>
+            <dl>
+                <dt>Default</dt><dd>@(saved.IsDefault ? "Yes" : "No")</dd>
+                <dt>From</dt><dd>@(saved.EffectiveFrom?.ToString("O") ?? "Not set")</dd>
+                <dt>Until (exclusive)</dt><dd>@(saved.EffectiveTo?.ToString("O") ?? "Open")</dd>
+                @if (saved.ClonedFromRevisionId is Guid source) { <dt>Cloned from</dt><dd><a href="@Root/@source">@source</a></dd> }
+                @if (saved.ApprovedBy != null) { <dt>Approved by</dt><dd>@saved.ApprovedBy</dd> }
+                @if (saved.ApprovedAt != null) { <dt>Approved (UTC)</dt><dd>@saved.ApprovedAt</dd> }
+                @if (saved.ReleasedAt != null) { <dt>Released</dt><dd>@saved.ReleasedAt</dd> }
+            </dl>
+        </section>
+    </div>
+    <h2>Transition history</h2>
+    @if (history.Items.Length == 0) { <p>No transitions on this page.</p> }
+    <ol class="records">
+        @foreach (var item in history.Items)
+        {
+            <li><strong>@item.FromStatus → @item.ToStatus</strong><span>@item.At</span><span>Actor: @item.ActorId</span><span class="revision-text">@item.Reason</span></li>
+        }
+    </ol>
+    <nav aria-label="History pages">
+        @if (history.Page > 1) { <a href="@Link(history.Page - 1)">← Previous</a> }
+        <span>Page @history.Page</span>
+        @if (history.HasMore) { <a href="@Link(history.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid Id { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; }
+    string Root => $"/parts/{PartId}/revisions";
+    string Link(int page) => RevisionQueries.PageUrl($"{Root}/{Id}", page);
+    string? error;
+    Part? part;
+    Revision? saved;
+    Results<Transition>? history;
+    readonly List<RevisionDraft> actions = [];
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            saved = await Queries.DetailAsync(PartId, Id);
+            part = await Parts.DetailAsync(PartId);
+            history = await Queries.HistoryAsync(PartId, Id, Page);
+            foreach (var action in RevisionDraft.Actions)
+            {
+                var choice = new RevisionDraft(part, saved, action);
+                if (choice.Allowed && await Session.AllowsAsync(choice.Permission)) actions.Add(choice);
+            }
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

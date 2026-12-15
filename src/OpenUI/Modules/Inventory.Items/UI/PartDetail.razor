@@ -15,6 +15,7 @@ else
     </div>
     <div class="split">
         <section><h2>Part overview</h2><p>@part.Description</p>
+            @if (read) { <a href="/parts/@Id/revisions">Part revisions</a> }
             <dl>
                 <dt>Setup / lifecycle</dt><dd>@part.SetupStatus · @part.LifecycleStatus</dd>
                 <dt>Classification</dt><dd>@part.ItemType · @part.ProductType</dd>
@@ -31,13 +32,14 @@ else
 @code {
     [Parameter] public Guid Id { get; set; }
     Part? part;
-    bool edit;
+    bool edit, read;
     string? error;
     string Unit(Guid id) => part!.Evidence.FirstOrDefault(x => x.Kind == "Uom" && x.Id == id) is { } u ? $"{u.Code} {u.Name}" : "Unresolved";
     protected override async Task OnParametersSetAsync()
     {
         try
         {
+            read = await Session.AllowsAsync(RevisionDraft.Read);
             edit = await Session.AllowsAsync("Inventory.Items.Edit");
             part = await Queries.DetailAsync(Id);
         }

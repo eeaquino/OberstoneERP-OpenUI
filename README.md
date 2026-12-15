@@ -6,6 +6,8 @@ Standalone .NET 11 Blazor client. Open `/parts` to search or `/parts/{id}` to re
 
 `/product-families` supports paged search by code or name and an Include inactive filter. This flat list and `/product-families/{id}` work without JavaScript and require `Inventory.Items.Read`. Interactive `/product-families/new`, `/product-families/{id}/edit` and `/product-families/{id}/archive` additionally require the respective Families grants below. You can create an inactive family or explicitly reactivate one while editing. To deactivate, archive with a nonblank reason (up to 500 trimmed characters). The API validates the reason but does not store archive history.
 
+From Part detail, open `/parts/{partId}/revisions` with `Inventory.Items.Read`. Search by code, choose a date for the currently released default, select two revisions across pages to compare changed fields, or open a revision for its transition history. Reads work without JavaScript. Interactive writes require Read plus the exact action grant below. Edit only drafts; clone to start a new draft. Release requires a start date and API readiness checks. End dates are exclusive. Obsoleting removes a revision from effective lookup even for earlier dates. Draft deletion requires confirmation and cannot be undone. Retry an uncertain write unchanged in the same editor to reuse its key; after a conflict copy your entries before discarding and reloading.
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -23,6 +25,16 @@ $env:Api__Permissions__5='Inventory.Items.Groups.Archive'
 $env:Api__Permissions__6='Inventory.Items.Families.Create'
 $env:Api__Permissions__7='Inventory.Items.Families.Edit'
 $env:Api__Permissions__8='Inventory.Items.Families.Archive'
+$env:Api__Permissions__9='Inventory.Items.Revision.Create'
+$env:Api__Permissions__10='Inventory.Items.Revision.Edit'
+$env:Api__Permissions__11='Inventory.Items.Revision.Clone'
+$env:Api__Permissions__12='Inventory.Items.Revision.Submit'
+$env:Api__Permissions__13='Inventory.Items.Revision.Approve'
+$env:Api__Permissions__14='Inventory.Items.Revision.Reject'
+$env:Api__Permissions__15='Inventory.Items.Revision.ReturnToDraft'
+$env:Api__Permissions__16='Inventory.Items.Revision.Release'
+$env:Api__Permissions__17='Inventory.Items.Revision.Obsolete'
+$env:Api__Permissions__18='Inventory.Items.Revision.Delete'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 

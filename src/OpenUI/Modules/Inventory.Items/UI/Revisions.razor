@@ -1,0 +1,126 @@
+@page "/parts/{PartId:guid}/revisions"
+@namespace OpenUI.Inventory
+@using Microsoft.AspNetCore.WebUtilities
+@using System.Globalization
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject RevisionQueries Queries
+
+<a href="/parts/@PartId">← Part detail</a>
+<div class="bar">
+    <div><small>@part?.PartNumber · @part?.Name</small><h1>Part revisions</h1></div>
+    @if (create) { <a class="button" href="@Root/new">New revision</a> }
+</div>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Link(Page)">Retry</a></p> }
+else if (rows == null) { <p role="status">Loading revisions…</p> }
+else
+{
+    <form class="filters" method="get" action="@Root">
+        <label>Effective on<input type="date" name="date" value="@Date" required /></label>
+        <input type="hidden" name="search" value="@Search" />
+        <input type="hidden" name="page" value="@rows.Page" />
+        @Selection
+        <button>Find default</button>
+        @if (dateError != null) { <span role="alert">@dateError</span> }
+        else if (effective != null) { <a href="@Root/@effective.Id">Effective revision @effective.RevisionCode</a> }
+        else if (!string.IsNullOrEmpty(Date)) { <span role="status">No effective default on @Date.</span> }
+    </form>
+    <section aria-labelledby="compare">
+        <div class="bar">
+            <h2 id="compare">Compare revisions</h2>
+            @if (LeftId != null) { <a href="@BuildLink(Page, null, null)">Clear comparison</a> }
+        </div>
+        @if (compareError != null) { <p role="alert">@compareError <a href="@Link(Page)">Retry</a></p> }
+        else if (left == null) { <p>Choose a first revision below. Keep searching or change pages to choose the second.</p> }
+        else if (right == null) { <p>First: <strong>@left.RevisionCode</strong>. Choose a second revision below.</p> }
+        else
+        {
+            <p>Comparing <strong>@left.RevisionCode</strong> with <strong>@right.RevisionCode</strong>. Only changed specification, notes, dates and default flag are shown.</p>
+            @if (differences.Length == 0) { <p>No differences in these fields.</p> }
+            @foreach (var change in differences)
+            {
+                <h3>@change.Field</h3>
+                <dl><dt>@left.RevisionCode</dt><dd class="revision-text">@(change.Left ?? "Not set")</dd>
+                    <dt>@right.RevisionCode</dt><dd class="revision-text">@(change.Right ?? "Not set")</dd></dl>
+            }
+        }
+    </section>
+    <form class="filters" method="get" action="@Root">
+        <label>Search revision codes<input type="search" name="search" value="@Search" /></label>
+        <input type="hidden" name="date" value="@Date" />
+        @Selection
+        <button>Search</button><a href="@Root">Reset</a>
+    </form>
+    @if (rows.Items.Length == 0) { <p>No matching revisions.</p> }
+    <ul class="records">
+        @foreach (var row in rows.Items)
+        {
+            <li><a href="@Root/@row.Id">@row.RevisionCode</a><span>@row.Status @(row.IsDefault ? "· Default" : "")</span>
+                <span>@(row.EffectiveFrom?.ToString("O") ?? "No start") – @(row.EffectiveTo?.ToString("O") ?? "Open")</span>
+                @if (row.Id == LeftId || row.Id == RightId) { <span class="ready">Selected</span> }
+                else if (left == null) { <a href="@BuildLink(Page, row.Id, null)" aria-label="Select @row.RevisionCode for comparison">Select first</a> }
+                else { <a href="@BuildLink(Page, left.Id, row.Id)" aria-label="Compare @left.RevisionCode with @row.RevisionCode">Compare</a> }
+            </li>
+        }
+    </ul>
+    <nav aria-label="Revision pages">
+        @if (rows.Page > 1) { <a href="@Link(rows.Page - 1)">← Previous</a> }
+        <span>Page @rows.Page</span>
+        @if (rows.HasMore) { <a href="@Link(rows.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; }
+    [SupplyParameterFromQuery] public string? Date { get; set; }
+    [SupplyParameterFromQuery] public Guid? LeftId { get; set; }
+    [SupplyParameterFromQuery] public Guid? RightId { get; set; }
+    string Root => $"/parts/{PartId}/revisions";
+    string Link(int page) => BuildLink(page, LeftId, RightId);
+    string BuildLink(int page, Guid? first, Guid? second) => QueryHelpers.AddQueryString(
+        RevisionQueries.PageUrl(Root, page, Search), new Dictionary<string, string?> {
+            ["date"] = Date, ["leftId"] = first?.ToString(), ["rightId"] = second?.ToString()
+        });
+    RenderFragment Selection => @<text>
+        @if (LeftId.HasValue) { <input type="hidden" name="leftId" value="@LeftId" /> }
+        @if (RightId.HasValue) { <input type="hidden" name="rightId" value="@RightId" /> }
+    </text>;
+    Part? part;
+    Results<Revision>? rows;
+    Revision? left, right, effective;
+    Difference[] differences = [];
+    bool create;
+    string? error, compareError, dateError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            rows = await Queries.SearchAsync(PartId, Page, Search);
+            part = await Parts.DetailAsync(PartId);
+            create = part.SetupStatus != "Archived" && await Session.AllowsAsync("Inventory.Items.Revision.Create");
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); return; }
+        if (!string.IsNullOrEmpty(Date))
+        {
+            try
+            {
+                if (DateOnly.TryParseExact(Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                    effective = await Queries.EffectiveAsync(PartId, day);
+                else dateError = "Choose a valid date.";
+            }
+            catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.Conflict) { dateError = "Multiple default revisions match this date."; }
+            catch (Exception e) when (ApiSession.Error(e) != null) { dateError = ApiSession.Error(e); }
+        }
+        try
+        {
+            if (LeftId is not Guid first) return;
+            left = await Queries.DetailAsync(PartId, first);
+            if (RightId is not Guid second || first == second) return;
+            right = await Queries.DetailAsync(PartId, second);
+            differences = await Queries.DifferencesAsync(PartId, first, second);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { compareError = ApiSession.Error(e); }
+    }
+}

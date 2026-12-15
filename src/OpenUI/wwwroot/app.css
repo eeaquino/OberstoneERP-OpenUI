@@ -44,6 +44,7 @@ b { display:block; font-family:ui-monospace,monospace; color:#294856; }
 .review { background:#fff0cb; color:#764500; }
 dl { grid-template-columns:1fr 1.3fr; gap:.75rem; }
 dt { color:#506575; } dd { margin:0; font-weight:600; }
+.revision-text { white-space:pre-wrap; }
 .status ul { padding-left:1.2rem; } .status li { margin-top:.7rem; }
 .alert,.validation-errors { color:#8a251d; background:#fff1ed; padding:1rem; border-left:4px solid #ba432d; }
 .alert button { margin:.4rem; }
