@@ -1,0 +1,58 @@
+@page "/parts/{PartId:guid}/sites"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject PartSiteQueries Queries
+
+<a href="/parts/@PartId">← Part detail</a>
+@if (error != null) { <p role="alert" class="alert">@error <a href="@Url(Page)">Retry</a></p> }
+else if (part != null && rows != null)
+{
+    <div class="bar">
+        <div><small>@part.PartNumber · @part.SetupStatus</small><h1>Part sites</h1></div>
+        @if (assign) { <a class="button" href="@Root/new">Assign site</a> }
+    </div>
+    <form class="filters" method="get" action="@Root">
+        <label class="check"><input type="checkbox" name="includeInactive" value="true" checked="@IncludeInactive" /> Include inactive assignments</label>
+        <button>Apply</button>
+    </form>
+    @if (rows.Items.Length == 0) { <p>No site assignments on this page.</p> }
+    <ul class="records">
+        @foreach (var row in rows.Items)
+        {
+            <li>
+                <a href="@Root/@row.Id">@row.Label(row.Stored.ReferenceId)</a>
+                <span>@(row.Stored.IsActive ? "Active" : "Inactive")</span>
+                <span>@(row.Effective.IsStocked == true ? "Stocked" : "Not stocked")</span>
+                <span class="@(row.Validation.IsReady ? "ready" : "review")">@(row.Validation.IsReady ? "Ready" : "Needs review")</span>
+            </li>
+        }
+    </ul>
+    <nav>
+        @if (rows.Page > 1) { <a href="@Url(rows.Page - 1)">Previous</a> }
+        Page @rows.Page
+        @if (rows.HasMore) { <a href="@Url(rows.Page + 1)">Next</a> }
+    </nav>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; }
+    [SupplyParameterFromQuery] public bool IncludeInactive { get; set; }
+    string Root => $"/parts/{PartId}/sites";
+    string Url(int page) => PartQueries.SearchUrl(Root, null, page, IncludeInactive);
+    Part? part;
+    Results<PartSite>? rows;
+    bool assign;
+    string? error;
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            if (!await Session.AllowsAsync(PartSiteDraft.Read)) { error = "Read permission required."; return; }
+            part = await Parts.DetailAsync(PartId);
+            assign = part.SetupStatus != "Archived" && await Session.AllowsAsync(PartSiteDraft.Assign);
+            rows = await Queries.ListAsync(PartId, Page, IncludeInactive);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

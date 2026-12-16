@@ -1,0 +1,85 @@
+@namespace OpenUI.Inventory
+@inject PartSiteQueries Queries
+
+<fieldset disabled="@busy">
+    @if (Enabled)
+    {
+        <div class="catalog">
+            <label>Search @Label<input type="search" @bind="search" @bind:event="oninput" @onkeydown="KeyAsync" maxlength="150" /></label>
+            <button type="button" @onclick="() => LoadAsync(1)">Search</button>
+        </div>
+    }
+    <label>@Label
+        <select @key="items" value="@Value" @onchange="ChangeAsync" disabled="@(!Enabled && Value == null)">
+            <option value="">@(Enabled ? "Select…" : Kind == SiteLookup.Warehouse ? "Select a site first" : "Select a warehouse first")</option>
+            @if (Value is Guid id && !items.Any(x => x.Id == id))
+            {
+                var unavailable = selected?.Available(Kind, Parent) != true;
+                <option value="@id" disabled="@unavailable">@(selected?.Label ?? id.ToString()) @(unavailable ? "(unavailable)" : "")</option>
+            }
+            @foreach (var option in items)
+            {
+                bool assigned = Reserved?.Contains(option.Id) == true;
+                <option value="@option.Id" disabled="@assigned">@option.Label @(assigned ? "(already assigned)" : "")</option>
+            }
+        </select>
+    </label>
+    @if (busy) { <p role="status">Loading @Label…</p> }
+    else if (error != null) { <p class="alert" role="alert">@error <button type="button" @onclick="() => LoadAsync(1)">Retry</button></p> }
+    else if (Enabled)
+    {
+        <div class="bar">
+            @if (page > 1) { <button type="button" @onclick="() => LoadAsync(page - 1)">Previous</button> }
+            <span>Page @(page) · @items.Length matches</span>
+            @if (more) { <button type="button" @onclick="() => LoadAsync(page + 1)">Next</button> }
+        </div>
+    }
+</fieldset>
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public SiteLookup Kind { get; set; }
+    [Parameter] public Guid? Parent { get; set; }
+    [Parameter] public Guid? Value { get; set; }
+    [Parameter] public EventCallback<Guid?> ValueChanged { get; set; }
+    [Parameter] public HashSet<Guid>? Reserved { get; set; }
+    bool Enabled => Kind == SiteLookup.Site || Parent.GetValueOrDefault() != Guid.Empty;
+    bool busy, more;
+    int page;
+    string? search, applied, error;
+    SiteChoice? selected;
+    SiteChoice[] items = [];
+
+    // Each parent change mounts a fresh keyed picker; late responses update only the detached instance.
+    protected override Task OnInitializedAsync() => LoadAsync(1);
+    Task KeyAsync(KeyboardEventArgs e) => e.Key == "Enter" ? LoadAsync(1) : Task.CompletedTask;
+    async Task LoadAsync(int next)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (Value is Guid id && selected?.Id != id) selected = await Queries.HydrateAsync(Kind, id);
+            if (!Enabled) return;
+            if (next == 1) applied = search;
+            var result = await Queries.OptionsAsync(Kind, Parent, applied, next);
+            items = result.Items;
+            more = result.HasMore;
+            page = result.Page;
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { items = []; error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+    async Task ChangeAsync(ChangeEventArgs e)
+    {
+        if (busy) return;
+        if (Guid.TryParse(e.Value?.ToString(), out var id))
+        {
+            var choice = items.FirstOrDefault(x => x.Id == id);
+            if (choice == null || Reserved?.Contains(id) == true) return;
+            selected = choice;
+        }
+        else selected = null;
+        await ValueChanged.InvokeAsync(selected?.Id);
+    }
+}

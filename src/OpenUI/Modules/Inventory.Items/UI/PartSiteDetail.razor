@@ -1,0 +1,90 @@
+@page "/parts/{PartId:guid}/sites/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject PartSiteQueries Queries
+
+<a href="@Root">← Part sites</a>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Root/@Id">Retry</a></p> }
+else if (row != null && part != null)
+{
+    <div class="bar">
+        <div><small>@part.PartNumber · Assignment version @row.Version</small><h1>@row.Label(row.Stored.ReferenceId)</h1></div>
+        @if (edit) { <a class="button" href="@Root/@Id/edit">Edit assignment</a> }
+    </div>
+    <div class="split">
+        <section>
+            <h2>Site readiness · @(row.Validation.IsReady ? "Ready" : "Needs review")</h2>
+            @foreach (var issue in row.Validation.Issues)
+            {
+                <p><strong>@(issue.Field == "siteId" ? "Site (referenceId)" : issue.Field) · @issue.Code</strong> @issue.Severity @issue.Message</p>
+            }
+            <a href="/parts/@PartId">Part setup: @part.SetupStatus</a>
+        </section>
+        <div><strong>Parent part</strong><StatusPanel Value="part.Validation" /></div>
+    </div>
+    @foreach (var warning in warnings) { <p class="alert" role="alert">@warning</p> }
+    <div class="grid">
+        @foreach (var (title, f) in new[] { ("Stored", row.Stored), ("Effective", row.Effective) })
+        {
+            <section>
+                <h2>@title</h2>
+                <dl>
+                    <dt>Site</dt><dd>@row.Label(f.ReferenceId)</dd>
+                    <dt>Assignment</dt><dd>@(f.IsActive ? "Active" : "Inactive")</dd>
+                    <dt>Stocked</dt><dd>@Yes(f.IsStocked)</dd>
+                    <dt>Purchasable</dt><dd>@Yes(f.IsPurchasable)</dd>
+                    <dt>Sellable</dt><dd>@Yes(f.IsSellable)</dd>
+                    <dt>Manufacturable</dt><dd>@Yes(f.IsManufacturable)</dd>
+                    <dt>Safety stock</dt><dd>@Value(f.SafetyStockQty)</dd>
+                    <dt>Minimum</dt><dd>@Value(f.MinStockQty)</dd>
+                    <dt>Reorder point</dt><dd>@Value(f.ReorderPointQty)</dd>
+                    <dt>Maximum</dt><dd>@Value(f.MaxStockQty)</dd>
+                    <dt>Lead time (days)</dt><dd>@(f.LeadTimeDays?.ToString() ?? (title == "Stored" ? "Inherit" : "—"))</dd>
+                    <dt>Warehouse</dt><dd>@row.Label(f.DefaultWarehouseId)</dd>
+                    <dt>Putaway bin</dt><dd>@Bin(f.DefaultPutawayBinId)</dd>
+                    <dt>Pick bin</dt><dd>@Bin(f.DefaultPickBinId)</dd>
+                    @if (title == "Effective")
+                    {
+                        @foreach (var source in row.Sources) { <dt>Source · @source.Key</dt><dd>@source.Value</dd> }
+                    }
+                </dl>
+            </section>
+        }
+    </div>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid Id { get; set; }
+    string Root => $"/parts/{PartId}/sites";
+    bool edit;
+    Part? part;
+    PartSite? row;
+    string? error;
+    readonly Dictionary<Guid,string> bins = [];
+    readonly HashSet<string> warnings = [];
+    static string Yes(bool? value) => value switch { true => "Yes", false => "No", _ => "—" };
+    static string Value(decimal? value) => value?.ToString() ?? "—";
+    string Bin(Guid? id) => id is Guid key ? bins.GetValueOrDefault(key, $"{key} (unavailable)") : "—";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            if (!await Session.AllowsAsync(PartSiteDraft.Read)) { error = "Read permission required."; return; }
+            part = await Parts.DetailAsync(PartId);
+            edit = part.SetupStatus != "Archived" && await Session.AllowsAsync(PartSiteDraft.Edit);
+            row = await Queries.DetailAsync(PartId, Id);
+            foreach (var id in new[] { row.Stored.DefaultPutawayBinId, row.Stored.DefaultPickBinId }.OfType<Guid>().Distinct())
+            {
+                try
+                {
+                    if (await Queries.HydrateAsync(SiteLookup.Pick, id) is { } bin)
+                        bins[id] = bin.Label + (bin.IsActive && !bin.IsDeleted && bin.IsEligible ? "" : " (unavailable)");
+                }
+                catch (Exception e) when (ApiSession.Error(e) != null) { warnings.Add("Bin labels: " + ApiSession.Error(e)); }
+            }
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

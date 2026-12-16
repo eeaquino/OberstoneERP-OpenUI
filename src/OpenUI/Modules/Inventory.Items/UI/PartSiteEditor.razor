@@ -1,0 +1,117 @@
+@page "/parts/{PartId:guid}/sites/new"
+@page "/parts/{PartId:guid}/sites/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject PartSiteQueries Queries
+@inject PartSiteCommands Commands
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to change site assignments.</noscript>
+<a href="@Back">← Cancel</a>
+@if (draft == null)
+{
+    @if (error != null) { <p role="alert" class="alert">@error <button @onclick="LoadAsync" disabled="@busy">Retry</button></p> }
+    else { <p role="status">Loading site assignment…</p> }
+}
+else
+{
+    var f = draft.Fields;
+    var part = draft.Parent;
+    bool stock = part.ProductType == "Stock" && part.ItemType != "Service";
+    <div class="bar">
+        <div><small>@part.PartNumber · @part.SetupStatus · @part.ProductType · @part.ItemType</small><h1>@(Id.HasValue ? "Edit assignment" : "Assign site")</h1></div>
+        @if (draft.Dirty) { <span class="review">Unsaved changes</span> }
+    </div>
+    @if (part.SetupStatus == "Active") { <p class="alert" role="alert">Saving returns this Active part to Draft, even when disabling a site. Recheck readiness before activation.</p> }
+    <fieldset @key="draft" disabled="@(busy || draft.Saving)">
+        @* Keep search inputs outside the save form so Enter can only search. *@
+        <section>
+            <h2>Site and defaults</h2>
+            <p>Changing site clears warehouse and bins. Changing warehouse clears both bins. Review linked assignments before moving a site.</p>
+            <div class="grid">
+                <SitePicker Kind="SiteLookup.Site" Label="Site" Value="f.ReferenceId" ValueChanged="draft.SelectSite" Reserved="taken" />
+                @if (stock || f.DefaultWarehouseId != null || f.DefaultPutawayBinId != null || f.DefaultPickBinId != null)
+                {
+                    <SitePicker @key="(SiteLookup.Warehouse, f.ReferenceId)" Kind="SiteLookup.Warehouse" Label="Default warehouse" Parent="f.ReferenceId" Value="f.DefaultWarehouseId" ValueChanged="draft.SelectWarehouse" />
+                    <SitePicker @key="(SiteLookup.Putaway, f.DefaultWarehouseId)" Kind="SiteLookup.Putaway" Label="Default putaway bin" Parent="f.DefaultWarehouseId" @bind-Value="f.DefaultPutawayBinId" />
+                    <SitePicker @key="(SiteLookup.Pick, f.DefaultWarehouseId)" Kind="SiteLookup.Pick" Label="Default pick bin" Parent="f.DefaultWarehouseId" @bind-Value="f.DefaultPickBinId" />
+                }
+            </div>
+        </section>
+        <EditForm Model="draft" OnValidSubmit="SaveAsync" FormName="partSite">
+            <section>
+                <h2>Assignment settings</h2>
+                <p>Inactive sites remain reserved. Edit the assignment to reactivate it.</p>
+                <div class="grid">
+                    <label class="check"><InputCheckbox @bind-Value="f.IsActive" /> Active assignment</label>
+                    <label class="check"><InputCheckbox @bind-Value="f.IsPurchasable" /> Purchasable</label>
+                    <label class="check"><InputCheckbox @bind-Value="f.IsSellable" /> Sellable</label>
+                    <label>Lead time (days)<InputNumber @bind-Value="f.LeadTimeDays" min="0" step="1" />Blank inherits from part (@(part.ProcurementLeadTimeDays?.ToString() ?? "unset")). Zero overrides.</label>
+                </div>
+            </section>
+            @if (stock || f.IsStocked == true || f.IsManufacturable || f.MinStockQty != null || f.MaxStockQty != null || f.SafetyStockQty != null || f.ReorderPointQty != null)
+            {
+                var step = part.SerialTracking == "None" ? "0.0001" : "1";
+                <section>
+                    <h2>Stock settings</h2>
+                    <p>@(stock ? "Minimum ≤ reorder point ≤ maximum. Safety stock is independent." : "Clear stock settings for this non-stock part.") @(step == "1" ? "Serial tracking requires whole quantities." : "Use up to four decimal places.")</p>
+                    <div class="grid">
+                        <label>Stocked<InputSelect @bind-Value="f.IsStocked"><option value="">Copy part capability on save</option><option value="true">Yes</option><option value="false">No</option></InputSelect></label>
+                        <label class="check"><InputCheckbox @bind-Value="f.IsManufacturable" /> Manufacturable (requires Manufactured)</label>
+                        <label>Safety stock<InputNumber @bind-Value="f.SafetyStockQty" min="0" step="@step" /></label>
+                        <label>Minimum stock<InputNumber @bind-Value="f.MinStockQty" min="0" step="@step" /></label>
+                        <label>Reorder point<InputNumber @bind-Value="f.ReorderPointQty" min="0" step="@step" /></label>
+                        <label>Maximum stock<InputNumber @bind-Value="f.MaxStockQty" min="0" step="@step" /></label>
+                    </div>
+                </section>
+            }
+            <div class="actions">
+                <ValidationSummary />
+                @if (error != null) { <p role="alert" class="alert">@error</p> }
+                @if (draft.Issue is { } issue) { <p class="alert" role="alert"><strong>@issue.Field @issue.Code</strong> @(issue.Detail ?? "Review the assignment.")</p> }
+                @if (draft.Conflict) { <p class="alert" role="alert">The saved version changed. Copy your work before reloading and reconciling.</p> }
+                <div class="bar">
+                    <a href="@Back">Cancel</a>
+                    @if (draft.Conflict || draft.Issue != null || error != null) { <button type="button" @onclick="LoadAsync">Discard changes and reload</button> }
+                    <button type="submit" disabled="@(!draft.CanSave || error != null)">@(draft.Saving ? "Saving…" : "Save assignment")</button>
+                </div>
+            </div>
+        </EditForm>
+    </fieldset>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid? Id { get; set; }
+    string Root => $"/parts/{PartId}/sites";
+    string Back => Id.HasValue ? $"{Root}/{Id}" : Root;
+    PartSiteDraft? draft;
+    HashSet<Guid> taken = [];
+    bool busy;
+    string? error;
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (!await Session.AllowsAsync(PartSiteDraft.Read) || !await Session.AllowsAsync(Id.HasValue ? PartSiteDraft.Edit : PartSiteDraft.Assign))
+            { error = "You don’t have permission for this operation."; return; }
+            var part = await Parts.DetailAsync(PartId);
+            if (part.SetupStatus == "Archived") { error = "Archived parts cannot be changed."; return; }
+            var saved = Id.HasValue ? await Queries.DetailAsync(PartId, Id.Value) : null;
+            taken = await Queries.AssignedAsync(PartId, Id);
+            draft = new(part, saved);
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+    async Task SaveAsync()
+    {
+        if (busy || draft == null || error != null) return;
+        if (await Commands.SaveAsync(draft) is Guid id) Navigation.NavigateTo($"{Root}/{id}", forceLoad: true);
+    }
+}

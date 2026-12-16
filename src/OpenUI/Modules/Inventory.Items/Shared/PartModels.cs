@@ -42,7 +42,7 @@ public sealed record Part : PartFields
 
 public record Reference(Guid Id, string Kind, string Code, string Name);
 public record Readiness(bool IsReady, Reason[] Issues);
-public record Reason(string Field, string Message);
+public record Reason(string Field, string Message, string? Code = null, string? Severity = null);
 public record Problem(string? Field, string? Detail, string? Code = null)
 {
     public string FocusTarget(PartFields fields)

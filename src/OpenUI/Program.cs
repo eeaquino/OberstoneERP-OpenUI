@@ -26,6 +26,8 @@ public static class Site
             s.GetRequiredService<AuthenticationStateProvider>()));
         services.AddScoped<PartQueries>();
         services.AddScoped<PartCommands>();
+        services.AddScoped<PartSiteQueries>();
+        services.AddScoped<PartSiteCommands>();
         services.AddScoped<RevisionQueries>();
         services.AddScoped<RevisionCommands>();
         services.AddScoped<PartGroupQueries>();

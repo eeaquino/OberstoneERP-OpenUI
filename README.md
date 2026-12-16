@@ -8,6 +8,8 @@ Standalone .NET 11 Blazor client. Open `/parts` to search or `/parts/{id}` to re
 
 From Part detail, open `/parts/{partId}/revisions` with `Inventory.Items.Read`. Search by code, choose a date for the currently released default, select two revisions across pages to compare changed fields, or open a revision for its transition history. Reads work without JavaScript. Interactive writes require Read plus the exact action grant below. Edit only drafts; clone to start a new draft. Release requires a start date and API readiness checks. End dates are exclusive. Obsoleting removes a revision from effective lookup even for earlier dates. Draft deletion requires confirmation and cannot be undone. Retry an uncertain write unchanged in the same editor to reuse its key; after a conflict copy your entries before discarding and reloading.
 
+From Part detail, `/parts/{partId}/sites` and its assignment details work without JavaScript with `Inventory.Items.Read`. Include inactive assignments to find reserved sites. Interactive new requires Read plus `Inventory.Items.Policies.Assign`; editing, disabling or reactivating requires Read plus `Inventory.Items.Policies.Edit`. Catalog searches and saved labels require the separate grants below. Blank lead time inherits from the part; zero overrides it. Every write sends an Active part back to Draft. Recheck readiness before activation. Retry an uncertain save unchanged in the same editor; after a stale version copy your changes before discarding and reloading.
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -35,6 +37,11 @@ $env:Api__Permissions__15='Inventory.Items.Revision.ReturnToDraft'
 $env:Api__Permissions__16='Inventory.Items.Revision.Release'
 $env:Api__Permissions__17='Inventory.Items.Revision.Obsolete'
 $env:Api__Permissions__18='Inventory.Items.Revision.Delete'
+$env:Api__Permissions__19='Inventory.Items.Policies.Assign'
+$env:Api__Permissions__20='Inventory.Items.Policies.Edit'
+$env:Api__Permissions__21='scope.sites.read'
+$env:Api__Permissions__22='inventory.warehouses.read'
+$env:Api__Permissions__23='inventory.bins.read'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
