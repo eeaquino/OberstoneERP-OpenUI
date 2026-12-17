@@ -28,6 +28,10 @@
         {
             <p>This Part is Active. Resolve outstanding issues for this version, then refresh readiness.</p>
         }
+        @if (part.SetupStatus == "Inactive")
+        {
+            <p>Finance cannot refresh an Inactive Part. Open <a href="/parts/@Id/lifecycle">Part lifecycle</a> to return it to Draft with Edit permission. Obtain fresh accounting and applicable costing evidence, then check readiness and confirm activation separately.</p>
+        }
         @if (review.Confirming)
         {
             <h2>Confirm activation</h2>

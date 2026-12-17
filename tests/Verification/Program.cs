@@ -159,6 +159,10 @@ var detail = await browser.GetStringAsync($"parts/{fixture.Id}");
 Check(detail.Contains($"href=\"/parts/{fixture.Id}/readiness\""), "Part detail must link to saved readiness");
 var readiness = await browser.GetStringAsync($"parts/{fixture.Id}/readiness");
 Check(readiness.Contains("<!--Blazor:") && !readiness.Contains(fixture.Secret), "Interactive readiness without credentials");
+Check(detail.Contains($"href=\"/parts/{fixture.Id}/lifecycle\""), "Part detail must link to setup lifecycle");
+var lifecycle = await browser.GetStringAsync($"parts/{fixture.Id}/lifecycle");
+Check(lifecycle.Contains("<!--Blazor:") && lifecycle.Contains("Part lifecycle") && !lifecycle.Contains(fixture.Secret), "Interactive lifecycle without credentials");
+await LifecycleChecks.RunAsync();
 await ReadinessChecks.RunAsync();
 await fixture.CheckFamiliesAsync(browser, api);
 await fixture.CheckSitesAsync(browser, api);
@@ -183,6 +187,8 @@ if (args.Contains("--serve"))
 {
     fixture.BrowserMode = true;
     fixture.ReadyDemo = args.Contains("--readiness");
+    fixture.LifecycleDemo = args.Contains("--lifecycle");
+    if (fixture.LifecycleDemo) fixture.Reset();
     Console.WriteLine(browser.BaseAddress);
     await site.WaitForShutdownAsync();
 }
@@ -204,7 +210,7 @@ sealed partial class Fixture : HttpMessageHandler
     readonly Guid group = Guid.NewGuid(), family = Guid.NewGuid(), unit = Guid.NewGuid(), purchase = Guid.NewGuid(), sales = Guid.NewGuid(), production = Guid.NewGuid();
     public int CatalogCalls, Hydrations;
     public int Version = 7;
-    public bool BrowserMode, FailReload, ReadyDemo;
+    public bool BrowserMode, FailReload, ReadyDemo, LifecycleDemo;
     int demoChecks;
     System.Text.Json.Nodes.JsonObject? stored;
     public void Reset() { stored = null; Version = 7; }
@@ -227,6 +233,27 @@ sealed partial class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (LifecycleDemo && request.Method == HttpMethod.Post && path.StartsWith($"{parts}/{Id}/"))
+        {
+            var action = path.Split('/').Last();
+            var status = item["setupStatus"]!.GetValue<string>();
+            if (action == "validate" && status == "Draft" && ++demoChecks == 2)
+                item["validation"] = JsonSerializer.SerializeToNode(new Readiness(true, []), JsonSerializerOptions.Web);
+            if (action is "deactivate" or "return-to-draft" or "archive")
+            {
+                var next = (status, action, await request.Content!.ReadAsStringAsync(ct)) switch {
+                    ("Active", "deactivate", "{\"reason\":\"Pause\"}") => "Inactive",
+                    ("Inactive", "return-to-draft", "{}") => "Draft",
+                    ("Active", "archive", "{\"reason\":\"Retire\"}") => "Archived",
+                    _ => throw new Exception("Unexpected lifecycle request") };
+                item["setupStatus"] = next;
+                item["version"] = ++Version;
+                stored = item;
+                var result = Json(item);
+                result.Headers.ETag = new($"\"{Version}\"");
+                return result;
+            }
+        }
         if (ReadyDemo && stored == null)
         {
             item["setupStatus"] = "Draft";

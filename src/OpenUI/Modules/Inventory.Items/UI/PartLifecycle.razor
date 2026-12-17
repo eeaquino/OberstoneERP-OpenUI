@@ -1,0 +1,65 @@
+@page "/parts/{Id:guid}/lifecycle"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject ApiSession Session
+
+<a href="/parts/@Id">← Part detail</a>
+<div class="bar">
+    <h1>Part lifecycle</h1>
+    @if (setup != null) { <button disabled="@setup.Busy" @onclick="setup.ReloadAsync">Reload Part</button> }
+</div>
+<noscript>Enable JavaScript to manage setup status.</noscript>
+@if (setup == null || setup.Busy) { <p role="status">Checking Part…</p> }
+@if (setup?.Error != null) { <p class="alert" role="alert">@setup.Error</p> }
+@if (setup?.Saved is { } part)
+{
+    <section aria-live="polite">
+        <small>@part.PartNumber · Version @part.Version</small>
+        <h2>@part.Name</h2>
+        <dl>
+            <dt>Setup status</dt><dd>@part.SetupStatus</dd>
+            <dt>Company</dt><dd>@setup.Company</dd>
+            <dt>Operational status</dt><dd>@part.LifecycleStatus</dd>
+        </dl>
+        @if (part.SetupStatus == "Archived") { <p>Archive is permanent. This Part number remains reserved.</p> }
+        else
+        {
+            <p>Setup changes leave operational status unchanged. Required reasons are checked but not stored.</p>
+            @if (part.SetupStatus == "Inactive") { <p>Finance cannot refresh an Inactive Part. Return to Draft requires Edit permission and does not activate the Part.</p> }
+            @if (part.SetupStatus == "Draft") { <p>Obtain fresh Finance and applicable costing evidence for this version. Check readiness and confirm activation separately.</p> }
+            <a href="/parts/@Id/readiness">Part readiness</a>
+        }
+    </section>
+    @foreach (var action in Enum.GetValues<SetupAction>().Where(setup.Visible))
+    {
+        var label = action == SetupAction.ReturnToDraft ? "Return to Draft" : action.ToString();
+        <section @key="action">
+            <h2>@label</h2>
+            @if (action == SetupAction.Archive) { <p>Irreversible: the Part cannot be restored or its number reused.</p> }
+            @if (action == SetupAction.Deactivate) { <p>Temporarily stop use by changing setup to Inactive.</p> }
+            @if (action != SetupAction.ReturnToDraft)
+            {
+                <label for="@action">@label reason (required, 1–500 characters after trimming)</label>
+                <textarea id="@action" required disabled="@(!setup.Can(action) || setup.Confirming != null)" value="@setup.Reason(action)"
+                          @oninput="e => setup.SetReason(action, e.Value?.ToString() ?? string.Empty)"></textarea>
+            }
+            @if (setup.Confirming == action)
+            {
+                <p>@label · @setup.Company · @part.PartNumber · @part.SetupStatus · Version @part.Version?</p>
+                <div class="bar"><button @onclick="setup.Cancel">Cancel</button><button @onclick="() => setup.ConfirmAsync(action)">Confirm @label</button></div>
+            }
+            else { <button disabled="@(!setup.Can(action) || setup.Confirming != null)" @onclick="() => setup.Review(action)">Review @label</button> }
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    PartSetup? setup;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+        setup = new(Session, Id);
+        await setup.ReloadAsync();
+    }
+}

@@ -57,7 +57,7 @@ async function search(text) {
 try {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
-    if (process.argv.includes('--readiness')) await readiness();
+    if (process.argv.includes('--readiness') || process.argv.includes('--lifecycle')) await readiness();
     else await groups();
 } finally {
     await send('Browser.close');
@@ -77,6 +77,45 @@ async function readiness() {
     };
     const fits = async () => assert.equal(await evaluate('document.documentElement.scrollWidth'), 375);
     await follow('.records a[href^="/parts/"]');
+    if (process.argv.includes('--lifecycle')) {
+        await follow('a[href$="/lifecycle"]');
+        await click('Review Deactivate');
+        await wait('document.querySelector(".alert") != null');
+        await fill('#Deactivate', ' Pause ');
+        await click('Review Deactivate');
+        await click('Confirm Deactivate');
+        await wait(`${button('Review Return to Draft')} != null`);
+        await fits();
+        await follow('a[href$="/readiness"]');
+        await wait('document.body.innerText.includes("Finance cannot refresh")');
+        assert.equal(await evaluate(`${button('Review activation')} == null`), true);
+        await follow('a[href$="/lifecycle"]');
+        await click('Review Return to Draft');
+        await click('Confirm Return to Draft');
+        await wait('document.querySelector("dd")?.innerText === "Draft" && !document.querySelector("[role=status]")');
+        await fits();
+        await follow('a[href$="/readiness"]');
+        await wait('document.body.innerText.includes("Review costing")');
+        assert.equal(await evaluate(`${button('Review activation')} == null`), true);
+        await click('Refresh readiness');
+        await click('Review activation');
+        await click('Confirm activation');
+        await wait('document.querySelector("dd")?.innerText === "Active" && document.body.innerText.includes("Recertify costs")');
+        await follow('a[href^="/parts/"]');
+        await follow('a[href$="/lifecycle"]');
+        await wait('document.querySelector("#Archive") != null');
+        await fill('#Archive', 'Retire');
+        await click('Review Archive');
+        await click('Cancel');
+        await click('Review Archive');
+        await wait(`${button('Confirm Archive')} != null`);
+        await fits();
+        await click('Confirm Archive');
+        await wait('document.querySelector("dd")?.innerText === "Archived" && !document.querySelector("textarea")');
+        await fits();
+        console.log('PASS: 375px deactivate, Inactive guidance, Draft return, fresh readiness, separate activation and irreversible archive');
+        return;
+    }
     await follow('a[href$="/readiness"]');
     await wait('document.querySelectorAll(".status li").length === 5');
     await fits();

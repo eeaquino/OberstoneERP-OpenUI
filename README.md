@@ -14,7 +14,11 @@ From Part detail, `/parts/{partId}/warehouses` and `/{assignmentId}` beneath it 
 
 Edit stored quantities only: blank follows the site, zero overrides it. Business flags and lead time are read-only. Bins and strategies do not inherit; putaway `None` is distinct from blank. Save returns an Active part to Draft. Review both assignment and parent readiness after save. Retry uncertain saves unchanged in the same editor to reuse the exact payload and key. Create uses the part ETag; edit uses the assignment ETag. On version conflict copy changes before discarding and reloading.
 
-Open **Part readiness** from Part detail (`/parts/{id}/readiness`, Interactive Server). Save edits first. `Inventory.Items.Read` allows refreshing the saved Part and checking all issues. Follow the available setup links, then refresh after corrections. With `Inventory.Items.Activate`, review a ready Draft, check the company and version, then confirm direct activation or cancel. OpenUI does not offer reactivation of Inactive parts or tracked operations here.
+Open **Part readiness** from Part detail (`/parts/{id}/readiness`, Interactive Server). Save edits first. `Inventory.Items.Read` allows refreshing the saved Part and checking all issues. Follow the available setup links, then refresh after corrections. With `Inventory.Items.Activate`, review a ready Draft, check the company and version, then confirm direct activation or cancel. Only Draft parts can be activated here; activation never runs automatically.
+
+Open **Part lifecycle** from detail (`/parts/{id}/lifecycle`, Interactive Server). All actions require `Inventory.Items.Read` and explicit confirmation for the displayed company, Part and version. Deactivate an Active part with `Inventory.Items.Deactivate`. To reactivate an Inactive part, use **Return to Draft** with `Inventory.Items.Edit` (no reason). Finance cannot refresh Inactive parts. Obtain fresh Finance and applicable costing evidence for the returned Draft version, then open Part readiness, refresh and confirm activation separately.
+
+With `Inventory.Items.Archive`, archive a Draft, Active or Inactive part directly. This is irreversible and reserves the number. Deactivation and archive require a reason (1–500 UTF-16 code units after trimming); it is validated but not recorded. Setup actions do not change operational lifecycle. After a conflict or uncertain outcome, use **Reload Part**, review the current status and confirm again only if necessary. In the same page and circuit, an unchanged uncertain request reuses its key; changed actions, payloads or versions use new keys.
 
 After a conflict or failed check, review the latest saved version again. If the outcome is uncertain, stay on this page and check the status before retrying; the same version reuses its key in this circuit. Active is independent of readiness: new versions may need fresh accounting or costing evidence. Do not activate again to clear issues.
 
@@ -51,6 +55,8 @@ $env:Api__Permissions__21='scope.sites.read'
 $env:Api__Permissions__22='inventory.warehouses.read'
 $env:Api__Permissions__23='inventory.bins.read'
 $env:Api__Permissions__24='Inventory.Items.Activate'
+$env:Api__Permissions__25='Inventory.Items.Deactivate'
+$env:Api__Permissions__26='Inventory.Items.Archive'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
@@ -63,6 +69,8 @@ Set `Api__Origin` to a trusted HTTPS origin (no path or credentials), `Authentic
 Hosted editors require WebSockets. Each socket owns a fresh circuit: reconnect and resume are rejected before Blazor can transfer the previous editor, even for the same user. A disconnect or token expiry can therefore lose unsaved edits. Sign in again if necessary and reload. Ordinary API save errors do not disconnect the editor. The gateway must close existing sockets on sign-out or account changes and prevent shared caching; a token on an open socket cannot reflect a change made elsewhere. Keep issuer and server clocks synchronized (no expiry grace period).
 
 ## Verification
+
+Mobile lifecycle smoke: run `dotnet run --project tests/Verification -c Release -- --serve --lifecycle`, then `node tests/Verification/group-search.mjs PORT "C:/Program Files/Google/Chrome/Application/chrome.exe" --lifecycle` with the fresh fixture port. At 375px this deactivates the sample, follows the Inactive guidance, returns to Draft, refreshes readiness, confirms activation separately and finally archives the sample. Stop the fixture after use.
 
 Mobile readiness smoke: run `dotnet run --project tests/Verification -c Release -- --serve --readiness`, then `node tests/Verification/group-search.mjs PORT "C:/Program Files/Google/Chrome/Application/chrome.exe" --readiness` with that fresh fixture's port. At 375px the sample Draft initially has five issues. Refresh simulates corrected dependencies; review, cancel, review again and confirm. The Active version needs fresh costing evidence.
 
