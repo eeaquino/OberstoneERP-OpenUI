@@ -26,14 +26,16 @@ public sealed record PartSite(Guid Id, Guid PartId, long Version, string Kind, P
         ? $"{item.Code} · {item.Name}" : id.ToString()!;
 }
 
-public enum SiteLookup { Site, Warehouse, Putaway, Pick }
+public enum SiteLookup { Site, Warehouse, Putaway, Pick, Receiving, Shipping, Fixed }
 public sealed record SiteChoice(Guid Id, string Code, string Name, bool IsActive, bool IsDeleted, bool IsEligible,
     Guid? SiteId, Guid? WarehouseId, int? BinType)
 {
     public bool Available(SiteLookup kind, Guid? parent) => IsActive && !IsDeleted && (kind switch {
         SiteLookup.Site => true,
         SiteLookup.Warehouse => IsEligible && SiteId == parent,
-        SiteLookup.Putaway => IsEligible && WarehouseId == parent && BinType is 0 or 2 or 9,
+        SiteLookup.Receiving => IsEligible && WarehouseId == parent && BinType is 0 or 3,
+        SiteLookup.Shipping => IsEligible && WarehouseId == parent && BinType is 0 or 4,
+        SiteLookup.Putaway or SiteLookup.Fixed => IsEligible && WarehouseId == parent && BinType is 0 or 2 or 9,
         SiteLookup.Pick => IsEligible && WarehouseId == parent && BinType is 0 or 1 or 9,
         _ => false
     });

@@ -10,6 +10,7 @@ sealed partial class Fixture
     int siteCalls, siteFailure;
     readonly List<(string Method, string Path, string Tag, string Key, string Body)> siteWrites = [];
 
+    int sitePageAttempts, retrySiteAttempts;
     async Task<HttpResponseMessage> SiteResponseAsync(HttpRequestMessage request, string path, CancellationToken ct)
     {
         siteCalls++;
@@ -28,6 +29,7 @@ sealed partial class Fixture
             Check(request.Method == HttpMethod.Get && q["pageSize"] == "25", "Bounded catalog reads");
             object[] items = path switch {
                 "/api/v1/sites/options" => [Option(north, "NORTH"), Option(south, "SOUTH"), Option(unit, "FREE")],
+                "/api/v1/warehouses/options" when q["siteId"] == south.ToString() => [new { id = sales, code = "SECONDARY", name = "Catalog", siteId = south, isActive = true, isEligible = true }],
                 "/api/v1/warehouses/options" when q["siteId"] == north.ToString() => [Option(warehouse, "MAIN")],
                 "/api/v1/bins/options" when q["warehouseId"] == warehouse.ToString() => page == 1 ? [Option(group, "OVER", 2)] : [Option(family, "FACE", 1), Option(unit, "BOTH", 9)],
                 _ => throw new Exception("Incorrect parent for " + path)
@@ -50,6 +52,25 @@ sealed partial class Fixture
             if (siteFailure == 1) throw new TaskCanceledException();
             if (siteFailure != 0) return Json(new { field = "siteId", code = "InactiveReference", detail = "Check site" }, siteFailure);
             value = JsonSerializer.Deserialize<JsonElement>(body);
+        }
+        else if (path == SitesRoot + "/options")
+        {
+            Check(q["pageSize"] == "25" && !q.ContainsKey("search"), "Paged assignment options, not catalog sites");
+            if (BrowserMode && page == 2 && Interlocked.Increment(ref sitePageAttempts) % 2 == 1) return Json(new { }, 503);
+            var northOption = new { id = first, code = "NORTH", name = "North Works", isSelectable = true };
+            var southOption = new { id = second, code = "SOUTH", name = "South Works", isSelectable = false };
+            var retry = new { id = unit, code = "RETRY", name = "Retry Works", isSelectable = true };
+            return Json(new { items = page == 1 ? (BrowserMode ? new[] { northOption, retry } : new[] { northOption }) : new[] { southOption }, page, pageSize = 25, hasMore = page == 1 });
+        }
+        else if (BrowserMode && path == $"{SitesRoot}/{unit}")
+        {
+            int attempt = Interlocked.Increment(ref retrySiteAttempts);
+            Console.WriteLine($"Retry Works detail attempt {attempt}");
+            if (attempt == 1) return Json(new { }, 503);
+            if (attempt > 2) await Task.Delay(1500, ct);
+            var result = Json(Row(unit, fields with { referenceId = south }));
+            result.Headers.ETag = new($"\"{RevisionVersion}\"");
+            return result;
         }
         else if (path == SitesRoot)
         {

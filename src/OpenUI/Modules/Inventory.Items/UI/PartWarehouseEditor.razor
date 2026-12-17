@@ -1,0 +1,183 @@
+@page "/parts/{PartId:guid}/warehouses/new"
+@page "/parts/{PartId:guid}/warehouses/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject PartSiteQueries Sites
+@inject PartWarehouseQueries Queries
+@inject PartWarehouseCommands Commands
+@inject NavigationManager Navigation
+
+<noscript>Enable JavaScript to change warehouse assignments.</noscript>
+<a href="@Back">← Cancel</a>
+@if (draft == null)
+{
+    @if (error != null) { <p role="alert" class="alert">@error <button @onclick="LoadAsync" disabled="@busy">Retry</button></p> }
+    else { <p role="status">Loading warehouse assignment…</p> }
+}
+else
+{
+    var f = draft.Fields;
+    var part = draft.Parent;
+    var step = part.SerialTracking == "None" ? "0.0001" : "1";
+    <div class="bar">
+        <div><small>@part.PartNumber · @part.SetupStatus</small><h1>@(Id.HasValue ? "Edit warehouse" : "Assign warehouse")</h1></div>
+        @if (draft.Dirty) { <span class="review">Unsaved changes</span> }
+    </div>
+    @if (part.SetupStatus == "Active") { <p class="alert" role="alert">Saving returns this Active part to Draft, even when disabling a warehouse. Recheck readiness before activation.</p> }
+    <fieldset @key="draft" disabled="@(busy || draft.Saving)">
+        <section>
+            <h2>Site and warehouse</h2>
+            <p>Changing site clears warehouse and bins. Changing warehouse clears all five bins. Inactive assignments still reserve warehouses.</p>
+            <div class="grid">
+                <div>
+                    <label>Part site
+                        <select @key="sites" value="@f.ItemSiteId" @onchange="SelectSiteAsync">
+                            <option value="">Select…</option>
+                            @if (f.ItemSiteId is Guid selected && !sites.Items.Any(x => x.Id == selected))
+                            {
+                                var unavailable = site == null || !site.Stored.IsActive || !site.Validation.IsReady;
+                                <option value="@selected" disabled="@unavailable">@(site?.Label(site.Stored.ReferenceId) ?? selected.ToString()) @(unavailable ? "(unavailable)" : "")</option>
+                            }
+                            @foreach (var option in sites.Items)
+                            {
+                                <option value="@option.Id" disabled="@(!option.IsSelectable)">@option.Label</option>
+                            }
+                        </select>
+                    </label>
+                    <div class="bar">
+                        @if (sites.Page > 1) { <button type="button" @onclick="() => PageAsync(sites.Page - 1)">Previous sites</button> }
+                        @if (sites.HasMore) { <button type="button" @onclick="() => PageAsync(sites.Page + 1)">Next sites</button> }
+                    </div>
+                    <a href="/parts/@PartId/sites">Manage part sites</a>
+                </div>
+                <SitePicker @key="(f.ItemSiteId, site?.Stored.ReferenceId)" Kind="SiteLookup.Warehouse" Label="Warehouse" Parent="site?.Stored.ReferenceId" Value="f.ReferenceId" ValueChanged="draft.SelectWarehouse" Reserved="taken" />
+            </div>
+            @if (pageFailure is { } failed) { <p class="alert" role="alert">@failed.Message <button type="button" @onclick="() => PageAsync(failed.Page)">Retry site page @failed.Page</button></p> }
+            @if (lookupError != null) { <p class="alert" role="alert">@lookupError <button type="button" @onclick="RetrySiteAsync">Retry site</button></p> }
+            @if (site?.Effective is { } s)
+            {
+                <p>Site defaults · Purchasable: @s.IsPurchasable · Sellable: @s.IsSellable · Manufacturable: @s.IsManufacturable · Lead time (days): @(s.LeadTimeDays?.ToString() ?? "—")</p>
+                <p>Inherited quantities · Safety: @Qty(s.SafetyStockQty) · Minimum: @Qty(s.MinStockQty) · Reorder: @Qty(s.ReorderPointQty) · Maximum: @Qty(s.MaxStockQty)</p>
+            }
+        </section>
+        <section>
+            <h2>Bins</h2>
+            <div class="grid" @key="(f.ItemSiteId, f.ReferenceId)">
+                <SitePicker Kind="SiteLookup.Putaway" Label="Putaway bin" Parent="f.ReferenceId" @bind-Value="f.DefaultPutawayBinId" />
+                <SitePicker Kind="SiteLookup.Pick" Label="Pick bin" Parent="f.ReferenceId" @bind-Value="f.DefaultPickBinId" />
+                <SitePicker Kind="SiteLookup.Receiving" Label="Receiving bin" Parent="f.ReferenceId" @bind-Value="f.DefaultReceivingBinId" />
+                <SitePicker Kind="SiteLookup.Shipping" Label="Shipping bin" Parent="f.ReferenceId" @bind-Value="f.DefaultShippingBinId" />
+                <SitePicker Kind="SiteLookup.Fixed" Label="Fixed bin" Parent="f.ReferenceId" @bind-Value="f.FixedBinId" />
+            </div>
+        </section>
+        @* No submit button: only an explicit click saves, never a search or implicit Enter. *@
+        <EditForm Model="draft" OnSubmit="IgnoreSubmit" FormName="partWarehouse">
+            <section>
+                <h2>Assignment settings</h2>
+                <p>Blank quantities inherit from the site. Zero overrides. Minimum ≤ reorder point ≤ maximum, including inherited values. @(step == "1" ? "Serial tracking requires whole quantities." : "Use up to four decimal places.")</p>
+                <div class="grid">
+                    <label class="check"><InputCheckbox @bind-Value="f.IsActive" /> Active assignment</label>
+                    <label class="check"><InputCheckbox @bind-Value="f.IsStocked" /> Stocked</label>
+                    <label>Safety stock<InputNumber @bind-Value="f.SafetyStockQty" min="0" step="@step" /></label>
+                    <label>Minimum stock<InputNumber @bind-Value="f.MinStockQty" min="0" step="@step" /></label>
+                    <label>Reorder point<InputNumber @bind-Value="f.ReorderPointQty" min="0" step="@step" /></label>
+                    <label>Maximum stock<InputNumber @bind-Value="f.MaxStockQty" min="0" step="@step" /></label>
+                    <label>Pick strategy<select value="@f.PickStrategy" @onchange="e => f.PickStrategy = Strategy(e)">
+                        <option value="">Not set</option>
+                        @foreach (var value in strategies.PickStrategies) { <option value="@value">@value</option> }
+                    </select></label>
+                    <label>Putaway strategy<select value="@f.PutawayStrategy" @onchange="e => f.PutawayStrategy = Strategy(e)">
+                        <option value="">Not set</option>
+                        @foreach (var value in strategies.PutawayStrategies) { <option value="@value">@value</option> }
+                    </select></label>
+                </div>
+            </section>
+            <div class="actions">
+                <ValidationSummary />
+                @if (error != null) { <p role="alert" class="alert">@error</p> }
+                @if (draft.Issue is { } issue) { <p class="alert" role="alert"><strong>@issue.Field @issue.Code</strong> @(issue.Detail ?? "Review the assignment.")</p> }
+                @if (draft.Conflict) { <p class="alert" role="alert">The saved version changed. Copy your work before reloading and reconciling.</p> }
+                <div class="bar">
+                    <a href="@Back">Cancel</a>
+                    @if (draft.Conflict || draft.Issue != null || error != null) { <button type="button" @onclick="LoadAsync">Discard changes and reload</button> }
+                    <button type="button" @onclick="() => SaveAsync(context)" disabled="@(!draft.CanSave || error != null)">@(draft.Saving ? "Saving…" : "Save assignment")</button>
+                </div>
+            </div>
+        </EditForm>
+    </fieldset>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid? Id { get; set; }
+    string Root => $"/parts/{PartId}/warehouses";
+    string Back => Id.HasValue ? $"{Root}/{Id}" : Root;
+    PartWarehouseDraft? draft;
+    PartSite? site;
+    Results<Choice> sites = new([], 1, 25, false);
+    WarehouseStrategies strategies = new([], []);
+    HashSet<Guid> taken = [];
+    bool busy;
+    string? error, lookupError;
+    (int Page, string Message)? pageFailure;
+    static string Qty(decimal? value) => value?.ToString() ?? "—";
+    static string? Strategy(ChangeEventArgs e) => e.Value is string { Length: > 0 } text ? text : null;
+    static void IgnoreSubmit(EditContext _) { }
+    protected override Task OnInitializedAsync() => RendererInfo.IsInteractive ? LoadAsync() : Task.CompletedTask;
+    async Task LoadAsync()
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        error = null;
+        try
+        {
+            if (!await Session.AllowsAsync(PartWarehouseDraft.Read) || !await Session.AllowsAsync(Id.HasValue ? PartWarehouseDraft.Edit : PartWarehouseDraft.Assign))
+            { error = "You don’t have permission for this operation."; return; }
+            var part = await Parts.DetailAsync(PartId);
+            if (part.SetupStatus == "Archived" || part.ProductType != "Stock") { error = "Only non-archived stock parts can change warehouses."; return; }
+            var saved = Id.HasValue ? await Queries.DetailAsync(PartId, Id.Value) : null;
+            taken = await Queries.AssignedAsync(PartId, Id);
+            strategies = await Queries.StrategiesAsync();
+            sites = await Queries.SitesAsync(PartId, 1);
+            pageFailure = null;
+            draft = new(part, saved);
+            await ResolveAsync();
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+    async Task PageAsync(int page)
+    {
+        if (busy || draft?.Saving == true) return;
+        busy = true;
+        pageFailure = null;
+        try { sites = await Queries.SitesAsync(PartId, page); }
+        catch (Exception e) when (ApiSession.Error(e) is { } message) { pageFailure = (page, message); }
+        finally { busy = false; }
+    }
+    async Task SelectSiteAsync(ChangeEventArgs e)
+    {
+        if (busy || draft == null || draft.Saving) return;
+        Guid? id = Guid.TryParse(e.Value?.ToString(), out var key) ? key : null;
+        if (id != null && !sites.Items.Any(x => x.Id == id && x.IsSelectable)) return;
+        draft.SelectSite(id);
+        await ResolveAsync();
+    }
+    Task RetrySiteAsync() => busy || draft?.Saving == true || lookupError == null ? Task.CompletedTask : ResolveAsync();
+    async Task ResolveAsync()
+    {
+        site = null;
+        lookupError = null;
+        if (draft?.Fields.ItemSiteId is not Guid id || id == Guid.Empty) return;
+        busy = true;
+        try { site = await Sites.DetailAsync(PartId, id); }
+        catch (Exception e) when (ApiSession.Error(e) != null) { lookupError = ApiSession.Error(e); }
+        finally { busy = false; }
+    }
+    async Task SaveAsync(EditContext context)
+    {
+        if (busy || draft == null || error != null || !await context.ValidateAsync()) return;
+        if (await Commands.SaveAsync(draft) is Guid id) Navigation.NavigateTo($"{Root}/{id}", forceLoad: true);
+    }
+}

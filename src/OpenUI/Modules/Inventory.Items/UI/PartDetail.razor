@@ -15,7 +15,7 @@ else
     </div>
     <div class="split">
         <section><h2>Part overview</h2><p>@part.Description</p>
-            @if (read) { <nav><a href="/parts/@Id/revisions">Part revisions</a><a href="/parts/@Id/sites">Part sites</a></nav> }
+            @if (read) { <nav><a href="/parts/@Id/revisions">Part revisions</a><a href="/parts/@Id/sites">Part sites</a><a href="/parts/@Id/warehouses">Part warehouses</a></nav> }
             <dl>
                 <dt>Setup / lifecycle</dt><dd>@part.SetupStatus · @part.LifecycleStatus</dd>
                 <dt>Classification</dt><dd>@part.ItemType · @part.ProductType</dd>

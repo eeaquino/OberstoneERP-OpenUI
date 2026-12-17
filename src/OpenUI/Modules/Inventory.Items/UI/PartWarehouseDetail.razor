@@ -1,0 +1,110 @@
+@page "/parts/{PartId:guid}/warehouses/{Id:guid}"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject PartQueries Parts
+@inject PartWarehouseQueries Queries
+@inject PartSiteQueries Sites
+
+<a href="@Root">← Part warehouses</a>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Root/@Id">Retry</a></p> }
+else if (row != null && part != null)
+{
+    var f = row.Stored;
+    var e = row.Effective;
+    <div class="bar">
+        <div><small>@part.PartNumber · Assignment version @row.Version</small><h1>@row.Label(f.ReferenceId)</h1></div>
+        @if (edit) { <a class="button" href="@Root/@Id/edit">Edit assignment</a> }
+    </div>
+    <div class="split">
+        <section>
+            <h2>Warehouse readiness · @(row.Validation.IsReady ? "Ready" : "Needs review")</h2>
+            @foreach (var issue in row.Validation.Issues)
+            {
+                <p><strong>@(issue.Field == "warehouseId" ? "Warehouse (referenceId)" : issue.Field) · @issue.Code</strong> @issue.Severity @issue.Message</p>
+            }
+            <a href="/parts/@PartId">Part setup: @part.SetupStatus</a>
+        </section>
+        <div><strong>Parent part</strong><StatusPanel Value="part.Validation" /></div>
+    </div>
+    @foreach (var warning in warnings) { <p class="alert" role="alert">@warning</p> }
+    <div class="grid">
+        <section>
+            <h2>Stored assignment</h2>
+            <dl>
+                <dt>Part site</dt><dd>@(site ?? $"{f.ItemSiteId} (unavailable)")</dd>
+                <dt>Assignment</dt><dd>@(f.IsActive ? "Active" : "Inactive")</dd>
+                <dt>Stocked</dt><dd>@Yes(f.IsStocked)</dd>
+                <dt>Safety stock</dt><dd>@(f.SafetyStockQty?.ToString() ?? "Inherit")</dd>
+                <dt>Minimum</dt><dd>@(f.MinStockQty?.ToString() ?? "Inherit")</dd>
+                <dt>Reorder point</dt><dd>@(f.ReorderPointQty?.ToString() ?? "Inherit")</dd>
+                <dt>Maximum</dt><dd>@(f.MaxStockQty?.ToString() ?? "Inherit")</dd>
+                <dt>Putaway bin</dt><dd>@Bin(f.DefaultPutawayBinId)</dd>
+                <dt>Pick bin</dt><dd>@Bin(f.DefaultPickBinId)</dd>
+                <dt>Receiving bin</dt><dd>@Bin(f.DefaultReceivingBinId)</dd>
+                <dt>Shipping bin</dt><dd>@Bin(f.DefaultShippingBinId)</dd>
+                <dt>Fixed bin</dt><dd>@Bin(f.FixedBinId)</dd>
+                <dt>Pick strategy</dt><dd>@(f.PickStrategy ?? "—")</dd>
+                <dt>Putaway strategy</dt><dd>@(f.PutawayStrategy ?? "—")</dd>
+            </dl>
+        </section>
+        <section>
+            <h2>Effective settings</h2>
+            <dl>
+                <dt>Stocked</dt><dd>@Yes(e.IsStocked)</dd>
+                <dt>Purchasable</dt><dd>@Yes(e.IsPurchasable)</dd>
+                <dt>Sellable</dt><dd>@Yes(e.IsSellable)</dd>
+                <dt>Manufacturable</dt><dd>@Yes(e.IsManufacturable)</dd>
+                <dt>Lead time (days)</dt><dd>@(e.LeadTimeDays?.ToString() ?? "—")</dd>
+                <dt>Safety stock</dt><dd>@Value(e.SafetyStockQty)</dd>
+                <dt>Minimum</dt><dd>@Value(e.MinStockQty)</dd>
+                <dt>Reorder point</dt><dd>@Value(e.ReorderPointQty)</dd>
+                <dt>Maximum</dt><dd>@Value(e.MaxStockQty)</dd>
+                @foreach (var source in row.Sources) { <dt>Source · @source.Key</dt><dd>@source.Value</dd> }
+            </dl>
+        </section>
+    </div>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid Id { get; set; }
+    string Root => $"/parts/{PartId}/warehouses";
+    bool edit;
+    Part? part;
+    PartWarehouse? row;
+    string? error, site;
+    readonly Dictionary<Guid,string> bins = [];
+    readonly HashSet<string> warnings = [];
+    static string Yes(bool value) => value ? "Yes" : "No";
+    static string Value(decimal? value) => value?.ToString() ?? "—";
+    string Bin(Guid? id) => id is Guid key ? bins.GetValueOrDefault(key, $"{row!.Label(key)} (unavailable)") : "—";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            if (!await Session.AllowsAsync(PartWarehouseDraft.Read)) { error = "Read permission required."; return; }
+            part = await Parts.DetailAsync(PartId);
+            edit = part.ProductType == "Stock" && part.SetupStatus != "Archived" && await Session.AllowsAsync(PartWarehouseDraft.Edit);
+            row = await Queries.DetailAsync(PartId, Id);
+            if (row.Stored.ItemSiteId is Guid assignment && assignment != Guid.Empty)
+            {
+                try
+                {
+                    var parent = await Sites.DetailAsync(PartId, assignment);
+                    site = parent.Label(parent.Stored.ReferenceId) + (parent.Stored.IsActive && parent.Validation.IsReady ? "" : " (unavailable)");
+                }
+                catch (Exception e) when (ApiSession.Error(e) != null) { warnings.Add("Site label: " + ApiSession.Error(e)); }
+            }
+            foreach (var id in row.Stored.Bins().OfType<Guid>().Distinct())
+            {
+                try
+                {
+                    if (await Sites.HydrateAsync(SiteLookup.Pick, id) is { } bin)
+                        bins[id] = bin.Label + (bin.IsActive && !bin.IsDeleted && bin.IsEligible && bin.WarehouseId == row.Stored.ReferenceId ? "" : " (unavailable)");
+                }
+                catch (Exception e) when (ApiSession.Error(e) != null) { warnings.Add("Bin labels: " + ApiSession.Error(e)); }
+            }
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

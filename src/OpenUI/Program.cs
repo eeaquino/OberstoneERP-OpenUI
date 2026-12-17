@@ -28,6 +28,8 @@ public static class Site
         services.AddScoped<PartCommands>();
         services.AddScoped<PartSiteQueries>();
         services.AddScoped<PartSiteCommands>();
+        services.AddScoped<PartWarehouseQueries>();
+        services.AddScoped<PartWarehouseCommands>();
         services.AddScoped<RevisionQueries>();
         services.AddScoped<RevisionCommands>();
         services.AddScoped<PartGroupQueries>();
