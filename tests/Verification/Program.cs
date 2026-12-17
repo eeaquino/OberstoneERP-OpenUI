@@ -155,6 +155,11 @@ foreach (var route in new[] { "part-groups?search=A%2BB&page=2&includeInactive=t
     else Check(html.Contains("Materials") && html.Contains("page=3") && html.Contains("A%2BB") && html.Contains("includeInactive=true"), "Group paging");
 }
 Console.WriteLine("PASS: Part Groups SSR list, hierarchy, relationships and impact, interactive writes");
+var detail = await browser.GetStringAsync($"parts/{fixture.Id}");
+Check(detail.Contains($"href=\"/parts/{fixture.Id}/readiness\""), "Part detail must link to saved readiness");
+var readiness = await browser.GetStringAsync($"parts/{fixture.Id}/readiness");
+Check(readiness.Contains("<!--Blazor:") && !readiness.Contains(fixture.Secret), "Interactive readiness without credentials");
+await ReadinessChecks.RunAsync();
 await fixture.CheckFamiliesAsync(browser, api);
 await fixture.CheckSitesAsync(browser, api);
 await fixture.CheckWarehousesAsync(browser, api);
@@ -177,6 +182,7 @@ await IdentityChecks.RunAsync();
 if (args.Contains("--serve"))
 {
     fixture.BrowserMode = true;
+    fixture.ReadyDemo = args.Contains("--readiness");
     Console.WriteLine(browser.BaseAddress);
     await site.WaitForShutdownAsync();
 }
@@ -198,7 +204,8 @@ sealed partial class Fixture : HttpMessageHandler
     readonly Guid group = Guid.NewGuid(), family = Guid.NewGuid(), unit = Guid.NewGuid(), purchase = Guid.NewGuid(), sales = Guid.NewGuid(), production = Guid.NewGuid();
     public int CatalogCalls, Hydrations;
     public int Version = 7;
-    public bool BrowserMode, FailReload;
+    public bool BrowserMode, FailReload, ReadyDemo;
+    int demoChecks;
     System.Text.Json.Nodes.JsonObject? stored;
     public void Reset() { stored = null; Version = 7; }
     public string LastQuery = "";
@@ -220,6 +227,26 @@ sealed partial class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (ReadyDemo && stored == null)
+        {
+            item["setupStatus"] = "Draft";
+            item["validation"] = JsonSerializer.SerializeToNode(new Readiness(false, [new("sites", "Check north"), new("sites", "Check south"), new("warehouses", "Check bins"), new("revisionControl", "Check effective date"), new($"barcodes[{Id}].quantity", "Check quantity")]), JsonSerializerOptions.Web);
+            stored = item;
+        }
+        if (ReadyDemo && path == $"{parts}/{Id}/validate" && ++demoChecks == 2)
+            item["validation"] = JsonSerializer.SerializeToNode(new Readiness(true, []), JsonSerializerOptions.Web);
+        if (BrowserMode && request.Method == HttpMethod.Post && (path == $"{parts}/{Id}/validate" || path == $"{parts}/{Id}/activate"))
+        {
+            if (path.EndsWith("/validate")) return Json(item);
+            if (item["setupStatus"]!.GetValue<string>() != "Draft" || !item["validation"]!["isReady"]!.GetValue<bool>()) return Json(new { }, 422);
+            item["version"] = ++Version;
+            item["setupStatus"] = "Active";
+            item["validation"] = JsonSerializer.SerializeToNode(new Readiness(false, [new("costing", "Recertify costs", "ReferenceNotReady", "Error")]), JsonSerializerOptions.Web);
+            stored = item;
+            var response = Json(item);
+            response.Headers.ETag = new($"\"{Version}\"");
+            return response;
+        }
         if (path.StartsWith(WarehousesRoot)) return await WarehouseResponseAsync(request, path, ct);
         if (path.StartsWith(SitesRoot) || path.StartsWith("/api/v1/sites/") || path.StartsWith("/api/v1/warehouses/") || path.StartsWith("/api/v1/bins/"))
             return await SiteResponseAsync(request, path, ct);

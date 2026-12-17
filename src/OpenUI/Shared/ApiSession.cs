@@ -46,6 +46,8 @@ public sealed class ApiSession(HttpClient http, AuthenticationStateProvider stat
         }
     }
 
+    public async Task<string> CompanyAsync() => (await UserAsync()).FindFirstValue("company_id") ?? "Local development company";
+
     public async Task<bool> AllowsAsync(string permission) =>
         (await UserAsync()).FindAll("permission").Any(c => c.Value == permission || c.Value == "*");
 

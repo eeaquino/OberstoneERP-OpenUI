@@ -14,6 +14,10 @@ From Part detail, `/parts/{partId}/warehouses` and `/{assignmentId}` beneath it 
 
 Edit stored quantities only: blank follows the site, zero overrides it. Business flags and lead time are read-only. Bins and strategies do not inherit; putaway `None` is distinct from blank. Save returns an Active part to Draft. Review both assignment and parent readiness after save. Retry uncertain saves unchanged in the same editor to reuse the exact payload and key. Create uses the part ETag; edit uses the assignment ETag. On version conflict copy changes before discarding and reloading.
 
+Open **Part readiness** from Part detail (`/parts/{id}/readiness`, Interactive Server). Save edits first. `Inventory.Items.Read` allows refreshing the saved Part and checking all issues. Follow the available setup links, then refresh after corrections. With `Inventory.Items.Activate`, review a ready Draft, check the company and version, then confirm direct activation or cancel. OpenUI does not offer reactivation of Inactive parts or tracked operations here.
+
+After a conflict or failed check, review the latest saved version again. If the outcome is uncertain, stay on this page and check the status before retrying; the same version reuses its key in this circuit. Active is independent of readiness: new versions may need fresh accounting or costing evidence. Do not activate again to clear issues.
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -46,6 +50,7 @@ $env:Api__Permissions__20='Inventory.Items.Policies.Edit'
 $env:Api__Permissions__21='scope.sites.read'
 $env:Api__Permissions__22='inventory.warehouses.read'
 $env:Api__Permissions__23='inventory.bins.read'
+$env:Api__Permissions__24='Inventory.Items.Activate'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
@@ -58,6 +63,8 @@ Set `Api__Origin` to a trusted HTTPS origin (no path or credentials), `Authentic
 Hosted editors require WebSockets. Each socket owns a fresh circuit: reconnect and resume are rejected before Blazor can transfer the previous editor, even for the same user. A disconnect or token expiry can therefore lose unsaved edits. Sign in again if necessary and reload. Ordinary API save errors do not disconnect the editor. The gateway must close existing sockets on sign-out or account changes and prevent shared caching; a token on an open socket cannot reflect a change made elsewhere. Keep issuer and server clocks synchronized (no expiry grace period).
 
 ## Verification
+
+Mobile readiness smoke: run `dotnet run --project tests/Verification -c Release -- --serve --readiness`, then `node tests/Verification/group-search.mjs PORT "C:/Program Files/Google/Chrome/Application/chrome.exe" --readiness` with that fresh fixture's port. At 375px the sample Draft initially has five issues. Refresh simulates corrected dependencies; review, cancel, review again and confirm. The Active version needs fresh costing evidence.
 
 Warehouse retry regression (fresh `--serve` fixture): open the sample part → Part warehouses → Assign warehouse. Enter 7 for Minimum stock. Select RETRY, then double-click Retry site after the simulated failure. Once SECONDARY appears, switch to NORTH. MAIN must remain visible after two seconds; the fixture should log only two Retry Works detail attempts. Choose Next sites, then Retry site page 2 after the simulated outage. SOUTH must appear without losing the NORTH selection, MAIN options or minimum of 7.
 

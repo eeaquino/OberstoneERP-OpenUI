@@ -57,6 +57,45 @@ async function search(text) {
 try {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
+    if (process.argv.includes('--readiness')) await readiness();
+    else await groups();
+} finally {
+    await send('Browser.close');
+}
+
+async function readiness() {
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await send('Page.navigate', { url: `https://localhost:${port}/parts` });
+    const follow = async selector => {
+        await wait(`document.querySelector('${selector}')` + ' != null');
+        await evaluate(`document.querySelector('${selector}').click()`);
+    };
+    const button = label => `Array.from(document.querySelectorAll('button:enabled')).find(b => b.innerText === '${label}')`;
+    const click = async label => {
+        await wait(`${button(label)} != null`);
+        await evaluate(`${button(label)}.click()`);
+    };
+    const fits = async () => assert.equal(await evaluate('document.documentElement.scrollWidth'), 375);
+    await follow('.records a[href^="/parts/"]');
+    await follow('a[href$="/readiness"]');
+    await wait('document.querySelectorAll(".status li").length === 5');
+    await fits();
+    assert.equal(await evaluate('document.querySelectorAll(".status a").length'), 3);
+    assert.equal(await evaluate(`${button('Review activation')} == null`), true);
+    await click('Refresh readiness');
+    await click('Review activation');
+    await click('Cancel');
+    await click('Review activation');
+    await wait(`${button('Confirm activation')} != null`);
+    await fits();
+    await click('Confirm activation');
+    await wait('document.querySelector("dd")?.innerText === "Active" && document.body.innerText.includes("Recertify costs")');
+    await fits();
+    assert.equal(await evaluate(`${button('Review activation')} == null`), true);
+    console.log('PASS: 375px grouped issues, setup links, refresh, review, cancel and Active with new issues');
+}
+
+async function groups() {
     await send('Page.navigate', { url: `https://localhost:${port}/part-groups/new` });
     await wait('document.querySelector("#parentId") != null');
     await fill('#code', 'KEY');
@@ -72,6 +111,4 @@ try {
     await evaluate('document.querySelector(".actions button[type=submit]").click()');
     await wait('document.querySelector("h1")?.innerText === "Keyboard test"');
     console.log('PASS: Enter finds parents, malformed lookup preserves the draft, retry and explicit Save succeed');
-} finally {
-    await send('Browser.close');
 }

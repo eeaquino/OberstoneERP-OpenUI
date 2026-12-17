@@ -29,8 +29,14 @@ public sealed class PartQueries(ApiSession api)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{Root}/{id}");
         using var response = await api.SendAsync(request);
+        return await TaggedPartAsync(response, id);
+    }
+
+    internal static async Task<Part> TaggedPartAsync(HttpResponseMessage response, Guid id)
+    {
         var part = await BodyAsync<Part>(response);
-        if (part.Id != id || response.Headers.ETag?.ToString() != $"\"{part.Version}\"")
+        if (response.StatusCode != System.Net.HttpStatusCode.OK || part.Id != id ||
+            !response.Headers.NonValidated.TryGetValues("ETag", out var tags) || tags.Count != 1 || tags.ToString() != $"\"{part.Version}\"")
             throw new JsonException("Unexpected part or version.");
         return part;
     }

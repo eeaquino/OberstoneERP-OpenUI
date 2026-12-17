@@ -1,0 +1,100 @@
+@page "/parts/{Id:guid}/readiness"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@inject ApiSession Session
+
+<a href="/parts/@Id">← Part detail</a>
+<div class="bar">
+    <h1>Part readiness</h1>
+    @if (review != null)
+    {
+        <button disabled="@review.Busy" @onclick="review.RefreshAsync">Refresh readiness</button>
+    }
+</div>
+<noscript>Enable JavaScript to check readiness.</noscript>
+@if (review == null || review.Busy) { <p role="status">Checking saved Part…</p> }
+@if (review?.Error != null) { <p role="alert" class="alert">@review.Error</p> }
+@if (review?.Saved is { } part)
+{
+    var validation = part.Validation;
+    <section aria-live="polite">
+        <small>@part.PartNumber · Version @part.Version</small>
+        <h2>@part.Name</h2>
+        <dl>
+            <dt>Setup status</dt><dd>@part.SetupStatus</dd>
+            <dt>Readiness</dt><dd class="@(validation.IsReady ? "ready" : "review")">@(validation.IsReady ? "Ready" : $"Not ready · {validation.Issues.Length} issues")</dd>
+        </dl>
+        @if (part.SetupStatus == "Active" && !validation.IsReady)
+        {
+            <p>This Part is Active. Resolve outstanding issues for this version, then refresh readiness.</p>
+        }
+        @if (review.Confirming)
+        {
+            <h2>Confirm activation</h2>
+            <p>Company: @review.Company</p>
+            <p>Change @part.PartNumber · @part.Name (version @part.Version) from Draft to Active?</p>
+            <div class="bar"><button @onclick="review.Cancel">Cancel</button><button @onclick="review.ConfirmAsync">Confirm activation</button></div>
+        }
+        else if (review.CanReview) { <button @onclick="review.ReviewAsync">Review activation</button> }
+    </section>
+    @foreach (var group in validation.Issues.GroupBy(issue => Area(issue.Field)))
+    {
+        <section class="status">
+            <h2>@group.Key</h2>
+            @switch (group.Key)
+            {
+                case "Site and warehouse policies":
+                    <nav><a href="/parts/@Id/sites">Part sites</a><a href="/parts/@Id/warehouses">Part warehouses</a></nav>
+                    break;
+                case "Sites": <a href="/parts/@Id/sites">Part sites</a> break;
+                case "Warehouses": <a href="/parts/@Id/warehouses">Part warehouses</a> break;
+                case "Revisions": <a href="/parts/@Id/revisions">Part revisions</a> break;
+                case "Group": <a href="/part-groups/@part.ItemGroupId">Part group</a> break;
+                case "Family" when part.ProductFamilyId != null: <a href="/product-families/@part.ProductFamilyId">Product family</a> break;
+                case "Part setup" when edit && part.SetupStatus != "Archived": <a href="/parts/@Id/edit">Edit part</a> break;
+            }
+            <ul>
+                @foreach (var issue in group)
+                {
+                    <li><b>@issue.Field · @issue.Code @issue.Severity</b>@issue.Message</li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    PartReview? review;
+    bool edit;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+        var current = review = new(Session, Id);
+        edit = false;
+        await current.RefreshAsync();
+        if (current.Saved != null)
+        {
+            try { if (await Session.AllowsAsync("Inventory.Items.Edit") && review == current) edit = true; }
+            catch (HttpRequestException) { /* Leave editing unavailable. */ }
+        }
+    }
+
+    static string Area(string? field) => field?.Split('[', '.')[0] switch
+    {
+        "sites" or "siteId" or "defaultWarehouseId" or "isManufacturable" => "Sites",
+        "warehouses" or "warehouseId" or "defaultReceivingBinId" or "defaultShippingBinId" or "fixedBinId" => "Warehouses",
+        "itemSiteId" or "defaultPutawayBinId" or "defaultPickBinId" or "safetyStockQty" or "minStockQty" or
+            "reorderPointQty" or "maxStockQty" or "isStocked" => "Site and warehouse policies",
+        "revisionControl" or "revisions" or "revisionId" => "Revisions",
+        "itemGroupId" => "Group",
+        "productFamilyId" => "Family",
+        "accounting" => "Accounting",
+        "costing" => "Costing",
+        "companyId" or "currencyId" => "Company",
+        "baseUomId" or "salesUomId" or "purchaseUomId" or "productionUomId" or "productType" or "itemType" or
+            "serialTracking" or "lotTracking" or "isShelfLifeControlled" or "shelfLifeDays" => "Part setup",
+        _ => "Other checks"
+    };
+}
