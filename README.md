@@ -66,10 +66,19 @@ $env:Api__Permissions__24='Inventory.Items.Activate'
 $env:Api__Permissions__25='Inventory.Items.Deactivate'
 $env:Api__Permissions__26='Inventory.Items.Archive'
 $env:Api__Permissions__27='Inventory.Items.Clone'
+$env:Api__Permissions__28='Inventory.Items.Barcodes.Create'
+$env:Api__Permissions__29='Inventory.Items.Barcodes.Edit'
+$env:Api__Permissions__30='inventory.uoms.read'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
 Browse to https://localhost:7240/parts. Unit options also require `inventory.uoms.read` at the API. Without create/edit grants those actions are hidden. Local mode uses one identity for this workstation only; do not proxy, tunnel or share it. The development key requires a loopback origin and loopback client and is ignored outside Development.
+
+## Part barcodes
+
+On Parts, scan or type a complete code and press Enter. The scanner preserves case and leading zeros and opens the saved Part overview with eligibility. This GET lookup does not post a transaction. The scan is in the page URL; configure appropriate request-log redaction.
+
+From a saved Part, open Part barcodes to search and page through active and inactive codes. Read requires `Inventory.Items.Read`. Interactive creation and editing additionally require the respective barcode grants above. Toggle Active to deactivate or reactivate. Archived parents are read-only. Inactive codes stay reserved. Unit lookup requires `inventory.uoms.read`. Changes advance the parent version without changing setup status; selection may pause until readiness catches up. Retry an uncertain write unchanged in the same editor, even after a denied replay. If disconnected, reconcile the records before starting another write. Copy changes before discarding and reloading a conflict.
 
 ## Hosted authentication
 

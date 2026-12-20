@@ -1,0 +1,106 @@
+@page "/parts/{PartId:guid}/barcodes/new"
+@page "/parts/{PartId:guid}/barcodes/{Id:guid}/edit"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@implements IDisposable
+@inject ApiSession Session
+@inject NavigationManager Navigation
+
+<a href="@Root">← Part barcodes</a>
+<h1>@(Id == null ? "New barcode" : "Edit barcode")</h1>
+<noscript>Enable JavaScript to manage barcodes.</noscript>
+@if (draft == null || draft.Busy) { <p role="status">Working…</p> }
+@if (draft is { } page)
+{
+    @if (page.Parent is { } parent)
+    {
+        <section @key="page">
+            <small>@parent.PartNumber · @parent.SetupStatus · Part version @parent.Version</small>
+            <h2>@parent.Name</h2>
+            @if (page.Original is { } original)
+            {
+                <details><summary>Saved barcode · Version @original.Version</summary><BarcodeSummary Row="original" /></details>
+            }
+            <p>Codes are case-sensitive. Inactive codes stay reserved. Clear the current active primary before assigning another.</p>
+            <fieldset disabled="@(!page.CanEdit)" class="grid">
+                <label>Barcode<input type="text" @bind="page.Code" @bind:event="oninput" autocapitalize="off" spellcheck="false" aria-invalid="@Invalid("barcode")" /></label>
+                <label>Barcode type<select @bind="page.Type" aria-invalid="@Invalid("barcodeType")">
+                    @if (!page.Types.Contains(page.Type)) { <option disabled value="@draft.Type">@draft.Type (unavailable)</option> }
+                    @foreach (var type in page.Types) { <option>@type</option> }
+                </select></label>
+                <label>Quantity (optional)<input inputmode="decimal" @bind="page.Quantity" @bind:event="oninput" aria-invalid="@Invalid("quantity")" /></label>
+                <label class="full">Description (optional)<input @bind="page.Description" @bind:event="oninput" aria-invalid="@Invalid("description")" /></label>
+                <label class="check"><input type="checkbox" @bind="page.Primary" aria-invalid="@Invalid("isPrimary")" /> Primary</label>
+                <label class="check"><input type="checkbox" @bind="page.Active" aria-invalid="@Invalid("isActive")" /> Active</label>
+                <div class="full">
+                    @if (page.UnitAccess)
+                    {
+                        <form class="catalog" @onsubmit="() => page.SearchAsync(1)" @onsubmit:preventDefault>
+                            <label>Find unit<input type="search" @bind="page.UnitSearch" @bind:event="oninput" /></label>
+                            <button>Search units</button>
+                            @if (page.Units is { } units)
+                            {
+                                @if (units.Page > 1) { <button type="button" @onclick="() => page.SearchAsync(units.Page - 1)">Previous units</button> }
+                                @if (units.HasMore) { <button type="button" @onclick="() => page.SearchAsync(units.Page + 1)">Next units</button> }
+                            }
+                        </form>
+                    }
+                    else { <p>Unit lookup unavailable. A saved unit is retained unless cleared.</p> }
+                    @if (page.UnitError != null) { <p role="alert" class="alert">@draft.UnitError Search again to retry.</p> }
+                    <label>Unit of measure (optional)<select @bind="page.Unit" aria-invalid="@Invalid("uomId")">
+                        <option value="">No unit</option>
+                        @if (page.Unit != null && page.Units?.Items.Any(x => x.Id == page.Unit) != true)
+                        { <option disabled value="@draft.Unit">Unavailable · @draft.Unit</option> }
+                        @foreach (var unit in page.Units?.Items ?? []) { <option value="@unit.Id" disabled="@(!unit.Enabled)">@unit.Label</option> }
+                    </select></label>
+                </div>
+            </fieldset>
+            <p>Saving advances the Part version. An Active part stays Active, but selection may pause until readiness updates.</p>
+        </section>
+    }
+    @if (page.Error != null) { <p class="alert" role="alert">@draft.Error</p> }
+    @if (!page.Busy)
+    {
+        @if (page.Uncertain)
+        {
+            <p role="status">The save may have succeeded. Retry unchanged here, or reconcile the saved records before starting another write.</p>
+            <button @onclick="() => Save(page, true)">Retry exact request</button>
+        }
+        else if (page.Confirming)
+        {
+            <p role="status">@ActionName(page) <strong class="revision-text">@draft.Code.Trim()</strong> for @draft.Parent!.PartNumber?</p>
+            <div class="bar"><button @onclick="page.Cancel">Cancel</button><button @onclick="() => Save(page, false)">Confirm save</button></div>
+        }
+        else
+        {
+            <div class="bar">
+                <button @onclick="page.ReloadAsync">Discard and reload</button>
+                @if (page.CanEdit) { <button @onclick="page.Review">Review save</button> }
+            </div>
+        }
+    }
+}
+
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [Parameter] public Guid? Id { get; set; }
+    string Root => $"/parts/{PartId}/barcodes";
+    BarcodeDraft? draft;
+    (Guid, Guid?)? loaded;
+    string Invalid(string field) => draft?.Field == field ? "true" : "false";
+    static string ActionName(BarcodeDraft page) => page.Original == null ? "Create barcode" : page.Active == page.Original.Value.IsActive ? "Update barcode" : page.Active ? "Reactivate barcode" : "Deactivate barcode";
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive || loaded == (PartId, Id)) return;
+        draft?.Dispose();
+        loaded = (PartId, Id);
+        draft = new(Session, PartId, Id);
+        await draft.ReloadAsync();
+    }
+    async Task Save(BarcodeDraft page, bool retry)
+    {
+        var saved = await (retry ? page.RetryAsync() : page.ConfirmAsync());
+        if (draft == page && saved != null) Navigation.NavigateTo($"{Root}?saved={saved}", forceLoad: true);
+    }
+    public void Dispose() { draft?.Dispose(); draft = null; }
+}

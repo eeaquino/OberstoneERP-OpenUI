@@ -156,6 +156,7 @@ foreach (var route in new[] { "part-groups?search=A%2BB&page=2&includeInactive=t
 }
 Console.WriteLine("PASS: Part Groups SSR list, hierarchy, relationships and impact, interactive writes");
 var detail = await browser.GetStringAsync($"parts/{fixture.Id}");
+await fixture.CheckBarcodesAsync(browser, detail);
 Check(detail.Contains($"href=\"/parts/{fixture.Id}/clone\""), "Part detail must link to Clone part");
 var cloneHtml = await browser.GetStringAsync($"parts/{fixture.Id}/clone");
 Check(cloneHtml.Contains("<!--Blazor:") && !cloneHtml.Contains(fixture.Secret), "Interactive Part clone without credentials");
@@ -241,6 +242,9 @@ sealed partial class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (path == parts + "/by-barcode" || path.StartsWith($"{parts}/{Id}/barcodes"))
+            return BarcodeRead(request, item);
+        if (path == parts + "/metadata") return Json(new { barcodeTypes = new[]{"Code128","QRCode"}, pickStrategies = new[]{"FIFO","FEFO"}, putawayStrategies = new[]{"None","FixedBin"}, itemTypes = new[]{"Purchased","Service"}, productTypes = new[]{"Stock","Service"}, serialTracking = new[]{"None", "SerialAtReceipt"}, lotTracking = new[]{"None", "LotAtReceipt"}, revisionControl = new[]{"None", "RevisionOptional"} });
         if (CloneDemo)
         {
             item["setupStatus"] = "Archived";
@@ -331,7 +335,6 @@ sealed partial class Fixture : HttpMessageHandler
             result.Headers.ETag = new($"\"{Version}\"");
             return result;
         }
-        if (path == parts + "/metadata") return Json(new { pickStrategies = new[]{"FIFO","FEFO"}, putawayStrategies = new[]{"None","FixedBin"}, itemTypes = new[]{"Purchased","Service"}, productTypes = new[]{"Stock","Service"}, serialTracking = new[]{"None", "SerialAtReceipt"}, lotTracking = new[]{"None", "LotAtReceipt"}, revisionControl = new[]{"None", "RevisionOptional"} });
         if (path is "/api/v1/uoms/options" or "/api/v1/inventory/item-groups/options" or "/api/v1/inventory/product-families/options")
         {
             if (request.Method != HttpMethod.Get || request.Content != null) throw new Exception("Options must use GET");

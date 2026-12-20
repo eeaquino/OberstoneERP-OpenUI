@@ -1,0 +1,70 @@
+@page "/parts/{PartId:guid}/barcodes"
+@namespace OpenUI.Inventory
+@inject ApiSession Session
+@inject PartQueries Parts
+
+<a href="/parts/@PartId">← Part detail</a>
+<h1>Part barcodes</h1>
+@if (error != null) { <p class="alert" role="alert">@error <a href="@Link(Page, Saved)">Retry refresh</a></p> }
+else if (part != null && rows != null)
+{
+    <div class="bar">
+        <div><small>@part.SetupStatus · Version @part.Version</small><h2>@part.PartNumber · @part.Name</h2></div>
+        @if (create) { <a class="button" href="@Root/new">New barcode</a> }
+    </div>
+    @if (part.SetupStatus == "Archived") { <p>Archived parts are read-only.</p> }
+    @if (savedRow != null) { <section role="status"><h2>Current saved barcode</h2><BarcodeSummary Row="savedRow" /></section> }
+    <p>Changes can pause selection until <a href="/parts/@PartId/readiness">readiness</a> catches up. Inactive codes remain reserved.</p>
+    <form class="filters" method="get" action="@Root">
+        <label>Search barcodes, including inactive<input type="search" name="search" value="@Search" /></label>
+        <button>Search</button><a href="@Root">Reset</a>
+    </form>
+    @if (rows.Items.Length == 0) { <p>No barcodes found.</p> }
+    <ul class="records">
+        @foreach (var row in rows.Items)
+        {
+            <li><BarcodeSummary Row="row" /><span>Version @row.Version</span>
+                @if (edit) { <a href="@Root/@row.Id/edit" aria-label="Edit @row.Value.Barcode">Edit</a> }
+            </li>
+        }
+    </ul>
+    <nav aria-label="Barcode pages">
+        @if (rows.Page > 1) { <a href="@Link(rows.Page - 1)">← Previous</a> }
+        Page @rows.Page
+        @if (rows.HasMore) { <a href="@Link(rows.Page + 1)">Next →</a> }
+    </nav>
+}
+@code {
+    [Parameter] public Guid PartId { get; set; }
+    [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public int Page { get; set; } = 1;
+    [SupplyParameterFromQuery] public Guid? Saved { get; set; }
+    string Root => $"/parts/{PartId}/barcodes";
+    string Link(int page, Guid? saved = null) => PartQueries.SearchUrl(Root, Search, page, true) + (saved == null ? "" : $"&saved={saved}");
+    Part? part;
+    Results<BarcodeRow>? rows;
+    BarcodeRow? savedRow;
+    bool edit, create;
+    string? error;
+    protected override async Task OnParametersSetAsync()
+    {
+        part = null;
+        rows = null;
+        savedRow = null;
+        error = null;
+        edit = create = false;
+        try
+        {
+            var queries = new BarcodeQueries(Session);
+            rows = await queries.PageAsync(PartId, Search, Page);
+            part = await Parts.DetailAsync(PartId);
+            if (Saved is Guid id) savedRow = await queries.DetailAsync(PartId, id);
+            if (part.SetupStatus is "Active" or "Draft" or "Inactive")
+            {
+                create = await Session.AllowsAsync(BarcodeQueries.Create);
+                edit = await Session.AllowsAsync(BarcodeQueries.Edit);
+            }
+        }
+        catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
+    }
+}

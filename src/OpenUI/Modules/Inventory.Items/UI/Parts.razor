@@ -8,12 +8,29 @@
     <div><small>Part master</small><h1>Parts</h1></div>
     @if (create) { <a class="button" href="/parts/new">＋ New part</a> }
 </div>
+@if (read)
+{
+    <form class="filters" method="get" action="/parts">
+        <label>Scan barcode<input type="text" name="barcode" value="@Barcode" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Scan or type, then press Enter" /></label>
+        <button>Open part</button>
+    </form>
+}
+@if (match != null)
+{
+    <section>
+        <h2 class="revision-text">@match.Barcode.Value.Barcode · @(match.IsSelectable ? "Selectable" : "Not selectable")</h2>
+        <BarcodeSummary Row="match.Barcode" />
+        <p>Lookup only. No transaction has been posted.</p>
+    </section>
+    <PartDetail Id="match.Part.Id" Snapshot="match.Part" />
+    return;
+}
 <form class="filters" method="get" action="/parts">
     <label>Search parts<input type="search" name="search" value="@Search" placeholder="Part number, name or keyword" /></label>
     <label class="check"><input type="checkbox" name="includeInactive" value="true" checked="@Archived" /> Include archived</label>
     <button>Search</button><a href="/parts">Reset</a>
 </form>
-@if (error != null) { <p class="alert" role="alert">@error <a href="@Link(Page)">Retry</a></p> }
+@if (error != null) { <p class="alert" role="alert">@error @if (Barcode == null) { <a href="@Link(Page)">Retry</a> }</p> }
 else if (rows == null) { <p role="status">Loading parts…</p> }
 else
 {
@@ -38,6 +55,9 @@ else
 }
 @code {
     [SupplyParameterFromQuery] public string? Search { get; set; }
+    [SupplyParameterFromQuery] public string? Barcode { get; set; }
+    BarcodeMatch? match;
+    bool read;
     [SupplyParameterFromQuery] public int Page { get; set; } = 1;
     [SupplyParameterFromQuery(Name = "includeInactive")] public bool Archived { get; set; }
     Results<Part>? rows;
@@ -46,11 +66,25 @@ else
     string Link(int page) => PartQueries.SearchUrl("/parts", Search, page, Archived);
     protected override async Task OnParametersSetAsync()
     {
+        match = null;
+        rows = null;
+        error = null;
+        create = read = false;
         try
         {
+            read = await Session.AllowsAsync(BarcodeQueries.Read);
             create = await Session.AllowsAsync("Inventory.Items.Create");
+            if (Barcode != null)
+            {
+                if (!read) error = "You don’t have permission to look up barcodes.";
+                else if (Barcode.Trim().Length is < 1 or > 100) error = "Enter a barcode of 1–100 characters.";
+                else match = await new BarcodeQueries(Session).ScanAsync(Barcode.Trim());
+                return;
+            }
             rows = await Queries.SearchAsync(Search, Page, Archived);
         }
+        catch (HttpRequestException e) when (Barcode != null && e.StatusCode == System.Net.HttpStatusCode.NotFound)
+        { error = "No active barcode matched. Check the complete code and case."; }
         catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
     }
 }

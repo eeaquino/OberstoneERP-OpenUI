@@ -16,7 +16,7 @@ else
     </div>
     <div class="split">
         <section><h2>Part overview</h2><p>@part.Description</p>
-            @if (read) { <nav><a href="/parts/@Id/lifecycle">Part lifecycle</a><a href="/parts/@Id/readiness">Part readiness</a><a href="/parts/@Id/revisions">Part revisions</a><a href="/parts/@Id/sites">Part sites</a><a href="/parts/@Id/warehouses">Part warehouses</a></nav> }
+            @if (read) { <nav><a href="/parts/@Id/lifecycle">Part lifecycle</a><a href="/parts/@Id/readiness">Part readiness</a><a href="/parts/@Id/revisions">Part revisions</a><a href="/parts/@Id/sites">Part sites</a><a href="/parts/@Id/warehouses">Part warehouses</a><a href="/parts/@Id/barcodes">Part barcodes</a></nav> }
             <dl>
                 <dt>Setup / lifecycle</dt><dd>@part.SetupStatus · @part.LifecycleStatus</dd>
                 <dt>Classification</dt><dd>@part.ItemType · @part.ProductType</dd>
@@ -32,18 +32,21 @@ else
 }
 @code {
     [Parameter] public Guid Id { get; set; }
+    [Parameter] public Part? Snapshot { get; set; }
     Part? part;
     bool edit, read, clone;
     string? error;
     string Unit(Guid id) => part!.Evidence.FirstOrDefault(x => x.Kind == "Uom" && x.Id == id) is { } u ? $"{u.Code} {u.Name}" : "Unresolved";
     protected override async Task OnParametersSetAsync()
     {
+        part = null;
+        error = null;
         try
         {
             read = await Session.AllowsAsync(RevisionDraft.Read);
             clone = read && await Session.AllowsAsync(PartCloneDraft.Permission);
             edit = await Session.AllowsAsync("Inventory.Items.Edit");
-            part = await Queries.DetailAsync(Id);
+            part = Snapshot ?? await Queries.DetailAsync(Id);
         }
         catch (Exception e) when (ApiSession.Error(e) != null) { error = ApiSession.Error(e); }
     }

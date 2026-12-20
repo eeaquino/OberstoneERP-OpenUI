@@ -1,0 +1,16 @@
+@namespace OpenUI.Inventory
+<div>
+    <b class="revision-text">@Row.Value.Barcode</b>
+    @Row.Value.BarcodeType · @(Row.Value.IsActive ? "Active" : "Inactive") @(Row.Value.IsPrimary ? "· Primary" : "")
+    <div>@Row.Value.Description</div>
+</div>
+<div>
+    Quantity: @(Row.Value.Quantity?.ToString() ?? "—")
+    <div>Unit: @Unit</div>
+    @foreach (var issue in Row.Validation.Issues) { <div class="review">@issue.Field · @issue.Message</div> }
+</div>
+@code {
+    [Parameter, EditorRequired] public BarcodeRow Row { get; set; } = default!;
+    string Unit => Row.Value.UomId is not Guid id ? "—" : Row.Evidence.FirstOrDefault(x => x.Id == id && x.Kind == "Uom") is { Code.Length: > 0 } u
+        ? $"{u.Code} · {u.Name}" : $"Unresolved · {id}";
+}

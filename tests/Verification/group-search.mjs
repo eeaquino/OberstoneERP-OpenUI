@@ -58,9 +58,31 @@ try {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
     if (process.argv.includes('--readiness') || process.argv.includes('--lifecycle')) await readiness();
+    else if (process.argv.includes('--barcodes')) await barcodes();
     else await groups();
 } finally {
     await send('Browser.close');
+}
+
+async function barcodes() {
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await send('Page.navigate', { url: `https://localhost:${port}/parts` });
+    await wait('document.querySelector("input[name=barcode]")');
+    await fill('input[name=barcode]', '001a+B&#/');
+    for (const type of ['keyDown', 'keyUp'])
+        await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    await wait('document.body.innerText.includes("Roller bearing snapshot") && document.body.innerText.includes("Not selectable")');
+    assert.equal(await evaluate('document.documentElement.scrollWidth'), 375);
+    await evaluate(`document.querySelector('a[href$="/barcodes"]').click()`);
+    await wait('document.querySelector(".records a")');
+    assert.equal(await evaluate('document.documentElement.scrollWidth'), 375);
+    await evaluate('document.querySelector(".records a").click()');
+    await wait('document.querySelector("fieldset:enabled input")?.value === "001a+B&#/"');
+    await evaluate('document.querySelectorAll("input[type=checkbox]")[1].click()');
+    await evaluate('Array.from(document.querySelectorAll("button")).find(b => b.innerText === "Review save").click()');
+    await wait('document.body.innerText.includes("Deactivate barcode")');
+    assert.equal(await evaluate('document.documentElement.scrollWidth'), 375);
+    console.log('PASS: 375px barcode Enter lookup, maintenance and deactivation review');
 }
 
 async function readiness() {
