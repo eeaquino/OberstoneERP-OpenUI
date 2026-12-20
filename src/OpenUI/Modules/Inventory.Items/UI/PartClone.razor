@@ -1,0 +1,73 @@
+@page "/parts/{Id:guid}/clone"
+@namespace OpenUI.Inventory
+@rendermode InteractiveServer
+@implements IDisposable
+@inject ApiSession Session
+@inject NavigationManager Navigation
+
+<a href="/parts/@Id">← Part detail</a>
+<h1>Clone part</h1>
+<noscript>Enable JavaScript to clone a Part.</noscript>
+@if (draft == null || draft.Busy) { <p role="status">@(draft?.Source == null ? "Loading template…" : "Creating Draft…")</p> }
+@if (draft is { } page)
+{
+    @if (page.Source is { } part)
+    {
+        <div class="split" @key="page">
+            <section>
+                <small>Source · @part.SetupStatus · Version @part.Version</small>
+                <h2>@part.PartNumber · @part.Name</h2>
+                <dl>
+                    <dt>Company</dt><dd>@draft.Company</dd>
+                    <dt>Source ID</dt><dd>@part.Id</dd>
+                    <dt>Classification</dt><dd>@part.ItemType · @part.ProductType</dd>
+                </dl>
+                <p>The source stays unchanged. The new Part copies description and search terms, group, family, classification, units, tracking, revision controls, shelf life, ordering, procurement lead time, weights, volume and trade fields.</p>
+                <p>New ID and audit, version 1, Draft setup with Active lifecycle (not activated). Average costing starts at zero. Prices, standard cost, GL accounts, manufacturing lead time and current revision reset.</p>
+                <p>No revisions, sites, warehouses, barcodes, alternatives, policies or activation requests carry over. Review readiness separately before activation.</p>
+            </section>
+            <section>
+                <label for="code">New Part number</label>
+                <input id="code" @bind="page.Code" @bind:event="oninput" disabled="@(page.Busy || page.Confirming || page.Uncertain)"
+                       aria-invalid="@(page.NumberError ? "true" : "false")" aria-describedby="@(page.NumberError ? "numberHelp cloneError" : "numberHelp")" />
+                <p id="numberHelp">Use an unused number, including across archived and deleted Parts. Leading and trailing spaces are removed; up to 50 characters.</p>
+                @if (page.Confirming)
+                {
+                    <p role="status">Create Draft <strong class="revision-text">@draft.Number</strong> from @part.PartNumber (version @part.Version) in @draft.Company?</p>
+                    <div class="bar"><button @onclick="page.Cancel">Cancel</button><button @onclick="() => Submit(page, false)">Confirm clone</button></div>
+                }
+                else if (!page.Busy && page.Uncertain)
+                {
+                    <p>Creation is uncertain. Retry the exact request here or reconcile the result in Parts before starting a different clone.</p>
+                    <button @onclick="() => Submit(page, true)">Retry exact request</button>
+                }
+                else if (!page.Busy) { <button @onclick="page.Review">Review clone</button> }
+            </section>
+        </div>
+    }
+    @if (page.Error != null) { <p role="alert" id="cloneError" class="alert">@draft.Error</p> }
+    @if (!page.Busy && !page.Uncertain && !page.Confirming) { <button @onclick="page.ReloadAsync">Reload source</button> }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+    PartCloneDraft? draft;
+    Guid? loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive || loaded == Id) return;
+        draft?.Dispose();
+        loaded = Id;
+        draft = new(Session, Id);
+        await draft.ReloadAsync();
+    }
+
+    async Task Submit(PartCloneDraft page, bool retry)
+    {
+        var created = await (retry ? page.RetryAsync() : page.ConfirmAsync());
+        if (draft == page && created != null) Navigation.NavigateTo($"/parts/{created}", forceLoad: true);
+    }
+
+    public void Dispose() { draft?.Dispose(); draft = null; }
+}

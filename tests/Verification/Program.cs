@@ -156,12 +156,16 @@ foreach (var route in new[] { "part-groups?search=A%2BB&page=2&includeInactive=t
 }
 Console.WriteLine("PASS: Part Groups SSR list, hierarchy, relationships and impact, interactive writes");
 var detail = await browser.GetStringAsync($"parts/{fixture.Id}");
+Check(detail.Contains($"href=\"/parts/{fixture.Id}/clone\""), "Part detail must link to Clone part");
+var cloneHtml = await browser.GetStringAsync($"parts/{fixture.Id}/clone");
+Check(cloneHtml.Contains("<!--Blazor:") && !cloneHtml.Contains(fixture.Secret), "Interactive Part clone without credentials");
 Check(detail.Contains($"href=\"/parts/{fixture.Id}/readiness\""), "Part detail must link to saved readiness");
 var readiness = await browser.GetStringAsync($"parts/{fixture.Id}/readiness");
 Check(readiness.Contains("<!--Blazor:") && !readiness.Contains(fixture.Secret), "Interactive readiness without credentials");
 Check(detail.Contains($"href=\"/parts/{fixture.Id}/lifecycle\""), "Part detail must link to setup lifecycle");
 var lifecycle = await browser.GetStringAsync($"parts/{fixture.Id}/lifecycle");
 Check(lifecycle.Contains("<!--Blazor:") && lifecycle.Contains("Part lifecycle") && !lifecycle.Contains(fixture.Secret), "Interactive lifecycle without credentials");
+await CloneChecks.RunAsync();
 await LifecycleChecks.RunAsync();
 await ReadinessChecks.RunAsync();
 await fixture.CheckFamiliesAsync(browser, api);
@@ -186,6 +190,8 @@ await IdentityChecks.RunAsync();
 if (args.Contains("--serve"))
 {
     fixture.BrowserMode = true;
+    fixture.CloneDemo = args.Contains("--clone");
+    if (fixture.CloneDemo) fixture.Reset();
     fixture.ReadyDemo = args.Contains("--readiness");
     fixture.LifecycleDemo = args.Contains("--lifecycle");
     if (fixture.LifecycleDemo) fixture.Reset();
@@ -211,6 +217,8 @@ sealed partial class Fixture : HttpMessageHandler
     public int CatalogCalls, Hydrations;
     public int Version = 7;
     public bool BrowserMode, FailReload, ReadyDemo, LifecycleDemo;
+    public bool CloneDemo;
+    Part? cloned;
     int demoChecks;
     System.Text.Json.Nodes.JsonObject? stored;
     public void Reset() { stored = null; Version = 7; }
@@ -233,6 +241,29 @@ sealed partial class Fixture : HttpMessageHandler
             setupStatus = "Active", lifecycleStatus = "Active", validation = new { isReady = false, issues = new[] { new { field = "costing", message = "Review costing" } } }
         }, JsonSerializerOptions.Web)!.AsObject();
         const string parts = "/api/v1/inventory/parts";
+        if (CloneDemo)
+        {
+            item["setupStatus"] = "Archived";
+            if (request.Method == HttpMethod.Post && path == $"{parts}/{Id}/clone")
+            {
+                var cloneBody = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var number = cloneBody.GetProperty("code").GetString()!.Trim().ToUpperInvariant();
+                if (number == "RESERVED") return Json(new { field = "partNumber", detail = "Number reserved" }, 422);
+                var receipt = item.Deserialize<Part>(JsonSerializerOptions.Web)! with {
+                    Id = Guid.NewGuid(), PartNumber = number, SetupStatus = "Draft", Version = 1 };
+                cloned = receipt with { Version = 2, Name = "Current bearing" };
+                var result = Json(receipt, 201);
+                result.Headers.ETag = new("\"1\"");
+                result.Headers.Location = new($"{parts}/{receipt.Id}", UriKind.Relative);
+                return result;
+            }
+            if (request.Method == HttpMethod.Get && cloned != null && path == $"{parts}/{cloned.Id}")
+            {
+                var result = Json(cloned);
+                result.Headers.ETag = new("\"2\"");
+                return result;
+            }
+        }
         if (LifecycleDemo && request.Method == HttpMethod.Post && path.StartsWith($"{parts}/{Id}/"))
         {
             var action = path.Split('/').Last();

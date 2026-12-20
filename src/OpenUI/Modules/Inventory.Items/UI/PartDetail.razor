@@ -12,6 +12,7 @@ else
     <div class="bar">
         <div><small>@part.PartNumber · Version @part.Version</small><h1>@part.Name</h1></div>
         @if (edit && part.SetupStatus != "Archived") { <a class="button" href="/parts/@Id/edit">Edit part</a> }
+        @if (clone) { <a class="button" href="/parts/@Id/clone">Clone part</a> }
     </div>
     <div class="split">
         <section><h2>Part overview</h2><p>@part.Description</p>
@@ -32,7 +33,7 @@ else
 @code {
     [Parameter] public Guid Id { get; set; }
     Part? part;
-    bool edit, read;
+    bool edit, read, clone;
     string? error;
     string Unit(Guid id) => part!.Evidence.FirstOrDefault(x => x.Kind == "Uom" && x.Id == id) is { } u ? $"{u.Code} {u.Name}" : "Unresolved";
     protected override async Task OnParametersSetAsync()
@@ -40,6 +41,7 @@ else
         try
         {
             read = await Session.AllowsAsync(RevisionDraft.Read);
+            clone = read && await Session.AllowsAsync(PartCloneDraft.Permission);
             edit = await Session.AllowsAsync("Inventory.Items.Edit");
             part = await Queries.DetailAsync(Id);
         }

@@ -22,6 +22,14 @@ With `Inventory.Items.Archive`, archive a Draft, Active or Inactive part directl
 
 After a conflict or failed check, review the latest saved version again. If the outcome is uncertain, stay on this page and check the status before retrying; the same version reuses its key in this circuit. Active is independent of readiness: new versions may need fresh accounting or costing evidence. Do not activate again to clear issues.
 
+## Clone a Part
+
+Choose **Clone part** on Part detail (`/parts/{id}/clone`, Interactive Server). This requires both `Inventory.Items.Read` and `Inventory.Items.Clone` (case-sensitive), or `*`. Create, Edit and Revision.Clone are not substitutes. Any saved Part in scope, including Archived or unready Parts, can be a template. Review the company, source ID and version, enter a unique number (1–50 UTF-16 units after trimming, saved in invariant uppercase), review and confirm. Archived and deleted numbers remain reserved.
+
+The source is unchanged. The new Draft copies descriptive, classification, unit, tracking, ordering and trade settings, not related records, GL assignments or prices. Review costs and readiness separately before activation. On success the UI opens fresh detail by new ID, not the receipt or its Location. After a stale version, reload the source and review again; the number is retained. After uncertain results, retry the exact request in the same editor. Leaving or disconnecting loses the in-memory key; reconcile in Parts before starting another intent.
+
+For a disposable browser check run `dotnet run --project tests/Verification -c Release -- --serve --clone`. Open the sample archived Part, try `RESERVED` for a number error, then confirm another number. The detail must show Current bearing, version 2 (the receipt is version 1).
+
 ## Local development (PowerShell)
 
 Use the .NET 11 SDK and trusted localhost HTTPS certificates for both processes. Start a separate v1 API with a local development identity. Set `Api:DevelopmentKey` in this project's .NET user secrets (Manage User Secrets) to that identity's key; never put it in this checkout. Configure only the UI permission hints that match the development identity. The API independently checks every operation.
@@ -57,6 +65,7 @@ $env:Api__Permissions__23='inventory.bins.read'
 $env:Api__Permissions__24='Inventory.Items.Activate'
 $env:Api__Permissions__25='Inventory.Items.Deactivate'
 $env:Api__Permissions__26='Inventory.Items.Archive'
+$env:Api__Permissions__27='Inventory.Items.Clone'
 dotnet run --project src/OpenUI --no-launch-profile --urls https://localhost:7240
 ```
 
